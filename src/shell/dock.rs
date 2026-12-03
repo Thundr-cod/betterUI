@@ -29,7 +29,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::slide::Slide;
-use super::start_menu;
 use crate::config::{Config, DockMode};
 use crate::flyouts::popup::open_uri;
 use crate::log;
@@ -48,7 +47,6 @@ const POLL_MS: u32 = 100;
 
 const ICON: f32 = 30.0; // logical pixels
 const SLOT: f32 = 42.0;
-const START_OVERHANG: f32 = 14.0;
 const PAD: f32 = 6.0;
 const SEP: f32 = 17.0; // room for the divider between pinned and other apps
 const MARGIN: f32 = 8.0; // gap between dock and screen bottom
@@ -120,7 +118,6 @@ struct Dock {
 /// Remove the dock right away when betterUI quits, instead of leaving it on
 /// screen while the taskbar restore settles (about 3 s).
 pub fn destroy() {
-    start_menu::uninstall();
     // Taken out first: DestroyWindow sends it messages, which must not find it borrowed.
     if let Some(dock) = DOCK.with(|d| d.borrow_mut().take()) {
         unsafe {
@@ -200,7 +197,6 @@ fn create_inner(config: &Config) -> Result<()> {
     }
     dock.apply_offset();
     DOCK.with(|d| *d.borrow_mut() = Some(dock));
-    start_menu::install();
     unsafe {
         SetTimer(hwnd, TIMER_POLL, POLL_MS, None);
     }
@@ -439,13 +435,6 @@ impl Dock {
         let mw = self.monitor.right - self.monitor.left;
         self.base_x = self.monitor.left + (mw - self.width) / 2;
         self.base_y = self.monitor.bottom - self.height - (MARGIN * s).round() as i32;
-        // SearchHost draws Start's visible panel 14 px below its window's
-        // bottom edge (measured on the real PC at 100%), so leave room for that.
-        start_menu::set_target(
-            self.base_y - ((MARGIN + START_OVERHANG) * s).round() as i32,
-            self.monitor.left,
-            self.monitor.right,
-        );
         self.gfx.resize(self.width as u32, self.height as u32);
         self.apply_offset();
         self.invalidate();
