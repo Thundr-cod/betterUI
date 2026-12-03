@@ -3,14 +3,44 @@
 // The window polls where the mouse is and tells the slide whether it should
 // be visible. Hiding waits a few polls, so moving the mouse briefly away
 // doesn't make it flicker; showing is immediate. The slide then eases the
-// window's offset towards its target on a ~60 fps timer.
+// window's offset towards its target, one step per screen refresh.
+//
+// Frames are paced by a small thread that waits on DwmFlush (which returns
+// when the desktop compositor shows its next frame) and then posts the
+// window a WM_TIMER with the slide's timer id. A plain SetTimer fires on
+// Windows' ~15.6 ms timer tick, which drifts against the screen's refresh, so
+// some frames were shown twice and others skipped; it also capped the slide
+// near 64 fps on high-refresh monitors. The thread exists only while a slide
+// is moving. The easing is time-based, so the slide takes the same time at
+// 60, 120 or 144 Hz.
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer, ShowWindow, SW_HIDE, SW_SHOWNA};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, ShowWindow, SW_HIDE, SW_SHOWNA, WM_TIMER};
 
 /// Polls (100 ms each) to wait before hiding.
 const HIDE_DELAY_POLLS: u32 = 4;
-const FRAME_MS: u32 = 15;
+/// The easing below closes 35% of the remaining distance per this much time
+/// (the old fixed timer frame).
+const EASE_FRAME_MS: f32 = 15.6;
+const EASE_PER_FRAME: f32 = 0.35;
+/// Longest time one step may cover, so a stalled frame doesn't jump the slide.
+const MAX_STEP: Duration = Duration::from_millis(50);
+/// Used when DwmFlush fails or returns at once (no compositor frame to wait
+/// for, e.g. while the screen is off), so the thread never spins.
+const FALLBACK_FRAME: Duration = Duration::from_millis(16);
+
+/// Shared between the window's thread and the pacing thread.
+struct Pacer {
+    /// The id of the pacing thread that should be running; changed to stop it.
+    run: AtomicU64,
+    /// A frame message is queued and not yet handled: don't queue another.
+    pending: AtomicBool,
+}
 
 pub struct Slide {
     hwnd: HWND,
@@ -20,13 +50,24 @@ pub struct Slide {
     hidden: bool,
     waiting: u32,
     animating: bool,
+    last_step: Instant,
+    pacer: Arc<Pacer>,
 }
 
 impl Slide {
-    /// `timer` is the window's timer id for animation frames: call `step`
-    /// when it fires.
+    /// `timer` is the id the frame messages carry (as WM_TIMER's wParam):
+    /// call `step` when one arrives.
     pub fn new(hwnd: HWND, timer: usize) -> Self {
-        Self { hwnd, timer, offset: 0.0, hidden: false, waiting: 0, animating: false }
+        Self {
+            hwnd,
+            timer,
+            offset: 0.0,
+            hidden: false,
+            waiting: 0,
+            animating: false,
+            last_step: Instant::now(),
+            pacer: Arc::new(Pacer { run: AtomicU64::new(0), pending: AtomicBool::new(false) }),
+        }
     }
 
     /// Is any of the window on screen? `hidden_offset` is its offset when
@@ -53,32 +94,44 @@ impl Slide {
             return;
         }
         self.hidden = hidden;
-        unsafe {
-            if !hidden {
+        if !hidden {
+            unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNA);
             }
-            if !self.animating {
-                self.animating = true;
-                SetTimer(self.hwnd, self.timer, FRAME_MS, None);
-            }
+        }
+        if !self.animating {
+            self.animating = true;
+            self.last_step = Instant::now();
+            self.start_pacer();
         }
     }
 
     /// One animation frame. The caller then moves the window by `offset`.
     pub fn step(&mut self, hidden_offset: f32) {
+        self.pacer.pending.store(false, Ordering::Release);
+        if !self.animating {
+            // A frame message queued just before the slide finished.
+            return;
+        }
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_step).min(MAX_STEP);
+        self.last_step = now;
+
         let target = if self.hidden { hidden_offset } else { 0.0 };
         let diff = target - self.offset;
         if diff.abs() < 1.0 {
             self.offset = target;
             self.animating = false;
-            unsafe {
-                let _ = KillTimer(self.hwnd, self.timer);
-                if self.hidden {
+            self.stop_pacer();
+            if self.hidden {
+                unsafe {
                     let _ = ShowWindow(self.hwnd, SW_HIDE);
                 }
             }
         } else {
-            self.offset += diff * 0.35;
+            let frames = dt.as_secs_f32() * 1000.0 / EASE_FRAME_MS;
+            let eased = 1.0 - (1.0 - EASE_PER_FRAME).powf(frames);
+            self.offset += diff * eased;
         }
     }
 
@@ -87,5 +140,47 @@ impl Slide {
         self.hidden = hidden;
         self.waiting = 0;
         self.offset = if hidden { hidden_offset } else { 0.0 };
+    }
+
+    fn start_pacer(&self) {
+        let id = self.pacer.run.fetch_add(1, Ordering::AcqRel) + 1;
+        self.pacer.pending.store(false, Ordering::Release);
+        let pacer = Arc::clone(&self.pacer);
+        // HWND holds a raw pointer, which isn't Send; pass its value.
+        let hwnd = self.hwnd.0 as isize;
+        let timer = self.timer;
+        let spawned = std::thread::Builder::new().name("slide-pacer".into()).spawn(move || {
+            let hwnd = HWND(hwnd as *mut _);
+            while pacer.run.load(Ordering::Acquire) == id {
+                let started = Instant::now();
+                if unsafe { DwmFlush() }.is_err() || started.elapsed() < Duration::from_millis(1) {
+                    std::thread::sleep(FALLBACK_FRAME);
+                }
+                if pacer.run.load(Ordering::Acquire) != id {
+                    break;
+                }
+                // Skip this frame if the last one hasn't been handled yet.
+                if !pacer.pending.swap(true, Ordering::AcqRel) {
+                    let posted = unsafe { PostMessageW(hwnd, WM_TIMER, WPARAM(timer), LPARAM(0)) };
+                    if posted.is_err() {
+                        // The window is gone.
+                        break;
+                    }
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            crate::log::write(&format!("slide: could not start the frame thread: {e}"));
+        }
+    }
+
+    fn stop_pacer(&self) {
+        self.pacer.run.fetch_add(1, Ordering::AcqRel);
+    }
+}
+
+impl Drop for Slide {
+    fn drop(&mut self) {
+        self.stop_pacer();
     }
 }
