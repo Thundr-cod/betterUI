@@ -139,7 +139,8 @@ fn explorer_tray(ours: HWND) -> Option<HWND> {
 /// The tray host window, so it can be closed when betterUI quits.
 static HOST_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
-/// Close the tray host. Called when betterUI quits, before the Windows
+/// Close the tray host: turned off in the settings window, or betterUI
+/// quits (then before the Windows
 /// taskbar is restored: the host has the taskbar's class name and sits in
 /// front, so while it exists Windows' own taskbar calls (auto-hide on/off)
 /// reach it first instead of Explorer. Must run on the thread that made it.
@@ -148,6 +149,14 @@ pub fn stop() {
     if raw != 0 {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(HWND(raw as *mut _));
+        }
+    }
+    // Also turned off from the settings window while betterUI keeps
+    // running: free our copies of the icons.
+    let host = HOST.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.take()));
+    for icon in host.iter().flat_map(|h| &h.icons).filter_map(|i| i.icon) {
+        unsafe {
+            let _ = DestroyIcon(icon);
         }
     }
 }

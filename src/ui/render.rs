@@ -207,6 +207,21 @@ impl Frame {
         }
     }
 
+    /// The outline of a rounded rectangle, `stroke` wide, drawn inside it.
+    pub fn round_rect_outline(&self, r: crate::ui::R, radius: f32, stroke: f32, color: Color) {
+        let (x, y, w, h) = (r.x, r.y, r.w, r.h);
+        let half = stroke / 2.0;
+        let rr = D2D1_ROUNDED_RECT {
+            rect: D2D_RECT_F { left: x + half, top: y + half, right: x + w - half, bottom: y + h - half },
+            radiusX: (radius - half).max(0.0),
+            radiusY: (radius - half).max(0.0),
+        };
+        unsafe {
+            self.brush.SetColor(&color.d2d());
+            self.target.DrawRoundedRectangle(&rr, &self.brush, stroke, None);
+        }
+    }
+
     pub fn circle(&self, cx: f32, cy: f32, radius: f32, color: Color) {
         let e = D2D1_ELLIPSE {
             point: D2D_POINT_2F { x: cx, y: cy },

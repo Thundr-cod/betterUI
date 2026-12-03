@@ -67,8 +67,13 @@ pub fn register_class(class: PCWSTR, wndproc: WNDPROC) -> Result<()> {
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         };
+        // Already registered is fine: windows that close and open again
+        // (the dock, the tray host, the settings window) reuse the class.
         if RegisterClassW(&wc) == 0 {
-            return Err(Error::from_win32());
+            let e = Error::from_win32();
+            if e.code() != windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS.to_hresult() {
+                return Err(e);
+            }
         }
     }
     Ok(())

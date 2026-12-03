@@ -128,7 +128,7 @@ impl Config {
 
     fn to_text(self) -> String {
         format!(
-            "# betterUI settings (also changeable by right-clicking the bar)\n\
+            "# betterUI settings (also changeable in the settings window or by right-clicking the bar)\n\
              # bar_opacity: 0-100, how solid the bar background is\n\
              bar_opacity = {}\n\
              # bar_blur: true/false, blur what is behind the bar\n\

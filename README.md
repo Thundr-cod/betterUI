@@ -95,6 +95,7 @@ Numbering rules (the last number must always count up):
 | v0.1.1 | Less CPU and memory: draws in software instead of on the GPU (about 60 MB less, no graphics driver threads), fewer taskbar/volume/network checks, efficiency mode; bar and dock slides keep pace with the screen refresh |
 | v0.1.101 | *(tag only)* Docs: roadmap to v1.0 and the plan for v0.2.0 in this README; UAT checks S-08 and D-20 |
 | v0.1.102 | *(tag only)* CI: only milestones (`x.y.0`) are published as releases; every other version is tagged |
+| v0.1.200 | *(tag only)* Settings window: *Settings…* on the bar's and the dock's right-click menus or `betterui.exe --settings`; pages Bar, Dock, Tray and General; every change applies at once |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 

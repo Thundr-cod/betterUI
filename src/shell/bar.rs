@@ -66,6 +66,7 @@ const STRIP_CHECK_SECS: u64 = 30;
 const MENU_QUIT: usize = 1;
 const MENU_BLUR: usize = 2;
 const MENU_AUTOSTART: usize = 3;
+const MENU_SETTINGS: usize = 4;
 const MENU_BAR_ALWAYS: usize = 21;
 const MENU_BAR_AUTOHIDE: usize = 22;
 const MENU_BAR_SMART: usize = 23;
@@ -143,13 +144,16 @@ struct Bar {
     polls: u64,
 }
 
-pub fn run() -> Result<()> {
+pub fn run(open_settings: bool) -> Result<()> {
     window::register_class(w!("betterUI.TopBar"), Some(wndproc))?;
     rebuild_bars(true);
     if Config::load().tray_enabled {
         tray::start(tray_flyout::changed);
     }
     dock::create();
+    if open_settings {
+        crate::settings::open();
+    }
 
     unsafe {
         let mut msg = MSG::default();
@@ -163,6 +167,7 @@ pub fn run() -> Result<()> {
         }
 
         // Quitting: remove the dock and every bar (each unregisters its screen space).
+        crate::settings::close();
         dock::destroy();
         let bars: Vec<Bar> = BARS.with(|b| std::mem::take(&mut *b.borrow_mut()));
         for bar in bars {
@@ -220,9 +225,9 @@ fn rebuild_bars(first: bool) {
     }
 }
 
-/// Tell every bar and the dock to reload the settings (they're changed from
-/// one bar).
-fn notify_config_changed() {
+/// Tell every bar, the dock and the settings window to reload the settings
+/// (changed from a right-click menu or the settings window).
+pub fn notify_config_changed() {
     BAR_HWNDS.with(|h| {
         for hwnd in h.borrow().iter() {
             unsafe {
@@ -231,6 +236,7 @@ fn notify_config_changed() {
         }
     });
     dock::config_changed();
+    crate::settings::config_changed();
 }
 
 fn create_bar(monitor: Monitor) -> Result<Bar> {
@@ -276,6 +282,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             return LRESULT(0);
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE),
+        // `betterui.exe --settings` was started while we run.
+        m if m == crate::settings::show_message() => {
+            crate::settings::open();
+            return LRESULT(0);
+        }
         WM_ERASEBKGND => return LRESULT(1),
         _ => {}
     }
@@ -674,6 +685,7 @@ impl Bar {
             menu.submenu("Bar visibility", sub);
         }
         menu.check(MENU_BLUR, "Blur behind bar", self.config.bar_blur);
+        menu.item(MENU_SETTINGS, "Settings…");
         menu.check(MENU_AUTOSTART, "Start with Windows", crate::autostart::is_enabled());
         menu.separator();
         menu.item(MENU_QUIT, "Quit betterUI (restores taskbar)");
@@ -691,6 +703,8 @@ impl Bar {
             // Every bar (including this one) picks it up from the settings.
             Config::update(|c| c.bar_mode = mode);
             notify_config_changed();
+        } else if cmd == MENU_SETTINGS {
+            crate::settings::open();
         } else if cmd == MENU_AUTOSTART {
             crate::autostart::set_enabled(!crate::autostart::is_enabled());
         } else if cmd == MENU_BLUR {

@@ -7,24 +7,10 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
-use crate::ui::render::{Color, Frame, Gfx, Text};
+use crate::ui::render::{Color, Gfx};
 use crate::ui::{R, DIM, FAINT, FG};
 
-pub enum Item {
-    Rect(R, f32, Color),
-    Circle(f32, f32, f32, Color),
-    Text(Text, f32, f32, Color),
-}
-
-pub fn draw(frame: &Frame, items: &[Item]) {
-    for item in items {
-        match item {
-            Item::Rect(r, radius, c) => frame.round_rect(r.x, r.y, r.w, r.h, *radius, *c),
-            Item::Circle(x, y, radius, c) => frame.circle(*x, *y, *radius, *c),
-            Item::Text(t, x, y, c) => frame.text(t, *x, *y, *c),
-        }
-    }
-}
+pub use crate::ui::controls::{draw, Item};
 
 /// Where a slider row's parts ended up, for hit-testing.
 pub struct Slider {
