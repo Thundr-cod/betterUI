@@ -116,7 +116,7 @@ struct Dock {
     running_order: Vec<String>,
 }
 
-/// Remove the dock: turned off in the settings window, or betterUI quits
+/// Remove the dock: turned off in the settings flyout, or betterUI quits
 /// (right away, instead of leaving it on
 /// screen while the taskbar restore settles, about 3 s).
 pub fn destroy() {
@@ -214,7 +214,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     window::dispatch(&DOCK, hwnd, msg, wp, lp, Dock::handle)
 }
 
-/// Settings changed (a right-click menu or the settings window): the dock
+/// Settings changed (a right-click menu or the settings flyout): the dock
 /// reloads them.
 pub fn config_changed() {
     let hwnd = DOCK.with(|d| d.try_borrow().ok().and_then(|d| d.as_ref().map(|d| d.hwnd)));
@@ -597,12 +597,12 @@ impl Dock {
                     }
                 }
             }
-            MENU_SETTINGS => crate::settings::open(),
+            MENU_SETTINGS => self.open_settings(),
             MENU_START_BUTTON => {
                 self.start_button = !self.start_button;
                 let on = self.start_button;
                 Config::update(|c| c.dock_start = on);
-                crate::settings::config_changed();
+                crate::flyouts::settings::config_changed();
                 self.show_start_button(on);
             }
             id @ (MENU_MODE_SMART | MENU_MODE_AUTOHIDE | MENU_MODE_ALWAYS) => {
@@ -613,10 +613,21 @@ impl Dock {
                 };
                 self.mode = mode;
                 Config::update(|c| c.dock_mode = mode);
-                crate::settings::config_changed();
+                crate::flyouts::settings::config_changed();
             }
             _ => {}
         }
+    }
+
+    /// Open the settings flyout above the dock, centred where it was clicked.
+    fn open_settings(&mut self) {
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        }
+        let top = self.shown_rect().top;
+        let anchor = RECT { left: pt.x, top, right: pt.x, bottom: top };
+        crate::flyouts::settings::open(anchor, crate::flyouts::settings::From::Dock);
     }
 
     fn show_start_button(&mut self, on: bool) {

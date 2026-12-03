@@ -5,7 +5,6 @@ mod autostart;
 mod config;
 mod flyouts;
 mod log;
-mod settings;
 mod shell;
 mod storage;
 mod system;
@@ -27,7 +26,7 @@ fn main() {
 
     // Emergency escape hatch: `betterui.exe --restore-taskbar` brings the
     // Windows taskbar back exactly as it was, without starting the shell.
-    // `--settings` opens the settings window (in the copy already running, if any).
+    // `--settings` opens the settings flyout (in the copy already running, if any).
     // `--start-with-windows=on|off` changes the setting and exits.
     if let Some(v) = args.iter().find_map(|a| a.strip_prefix("--start-with-windows=")) {
         autostart::set_enabled(v == "on");
@@ -53,9 +52,9 @@ fn main() {
     // Only one copy may run at a time.
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\betterUI.singleton")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        // `--settings`: open the running copy's settings window instead.
+        // `--settings`: open the running copy's settings flyout instead.
         if args.iter().any(|a| a == "--settings") {
-            settings::ask_running_copy();
+            flyouts::settings::ask_running_copy();
         }
         return;
     }

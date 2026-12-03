@@ -32,7 +32,7 @@ it runs on, and security.
 
 | Milestone | Area | Features |
 | --- | --- | --- |
-| v0.2.0 | **Settings window** | [betterUI settings window](#new-features) · GPU drawing for it, only if measuring shows it is needed · [Separate size settings](#new-features) |
+| v0.2.0 | **Settings** | [betterUI settings flyout](#new-features) · GPU drawing for it, only if measuring shows it is needed · [Separate size settings](#new-features) |
 | v0.3.0 | **betterUI Start menu** | [Replace the Windows Start flyout](#new-features): pinned apps, all apps, power options, search, the Windows key |
 | v0.4.0 | **Menus and flyouts** | [Dark right-click menus](#new-features) · [Hide volume and Bluetooth from the tray dropdown](#new-features) · [Adjustable flyout shadows](#new-features) · [Some tray icons are missing](#known-issues-from-real-pc-testing) |
 | v0.5.0 | **Dock** | [Dock opacity setting](#new-features) · [Drag to rearrange dock icons](#new-features) |
@@ -47,16 +47,16 @@ places itself above the dock. The other [New features](#new-features) (now
 playing, mic controls, dock app menus, pin sync, custom icons, magnification)
 come after `v1.0.0`.
 
-### Next: v0.2.0, the settings window
+### Next: v0.2.0, settings
 
 | Release | Feature | Performance | Security |
 | --- | --- | --- | --- |
-| v0.1.200 | **Settings window**, drawn in software like the rest of betterUI. Opens from *Settings…* on the bar's and the dock's right-click menus, or with `betterui.exe --settings` (which tells the copy already running to open it). Pages: *Bar* (opacity, blur, visibility), *Dock* (show the dock, visibility, Start button), *Tray* (on or off), *General* (Start with Windows, open the log folder, version). Like Windows 11 Settings, every change applies at once, with no Save button; the right-click menu items stay. Its switches, sliders, lists and scrolling are reused by the Start menu in v0.3. | The window exists only while it's open; closing it destroys it. Windows keeps about 4 MB of the memory it used (6.5 MB after a full-screen window), once: reopening it adds nothing (13.5 MB idle, 17.5 MB after). Software drawing costs about 4 ms per frame at 1000×700, only while scrolling. | Settings are saved only through the existing `config.ini` save (temp file, then rename), with values clamped as when the file is read. `--settings` sends the running copy a message that carries no data. |
-| v0.1.300 | **GPU drawing for the settings window, only if needed.** First measure CPU per frame while scrolling, software against GPU. Ships only if software is noticeably slow; falls back to software if the GPU can't be used (Remote Desktop, a driver reset). The bar, dock and flyouts stay software. | About 60 MB and 13 threads more while the window is open. Check that memory goes back down after closing: graphics driver files may stay loaded once used. | Nothing new. |
-| v0.1.400 | **Separate size settings**: dock icon size and bar height, on the window's *Dock* and *Bar* pages and as `dock_icon_size` and `bar_height` in `config.ini`. The default still follows the display scale. | Dock icons are rebuilt once when the size changes; nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
-| **v0.2.0** | **UAT, then release.** The full checklist, a new *Settings window* section (every option works from the window, changes reach every monitor's bar, `--settings` with and without betterUI running, sizes at 100% and 150% scaling), and the open checks S-08 and D-20. Fixes ship as fix versions (e.g. `v0.1.401`) and are re-tested. | Idle CPU and memory compared with v0.1.1. | No network connections; no personal paths in the log. |
+| v0.1.200 | **Settings flyout**, like the bar's other dropdowns and drawn in software. Opens from *Settings…* on the bar's right-click menu (under the bar) and the dock's (above the dock), or with `betterui.exe --settings` (which tells the copy already running to open it). Tabs: *Bar* (opacity, blur, visibility), *Dock* (show the dock, Start button, visibility), *Tray* (on or off), *General* (Start with Windows, open the log folder, version). Every change applies at once, with no Save button; the right-click menu items stay. It scrolls if a tab grows taller than the screen allows. Its switches, slider, choice buttons and scrolling are reused by the Start menu in v0.3. | About 5 MB more after it first opens (14.1 to 19.3 MB measured), kept like the other dropdowns: opening it again adds nothing. No CPU while closed. | Settings are saved only through the existing `config.ini` save (temp file, then rename), with values clamped as when the file is read. `--settings` sends the running copy a message that carries no data. |
+| v0.1.300 | **GPU drawing for the settings flyout, only if needed.** Probably skipped: the flyout is small, and software drawing costs about 1 ms per frame at flyout size. First measure CPU per frame while scrolling, software against GPU. Ships only if software is noticeably slow; falls back to software if the GPU can't be used (Remote Desktop, a driver reset). The bar, dock and flyouts stay software. | About 60 MB and 13 threads more while it is open. Check that memory goes back down after closing: graphics driver files may stay loaded once used. | Nothing new. |
+| v0.1.400 | **Separate size settings**: dock icon size and bar height, on the settings flyout's *Dock* and *Bar* tabs and as `dock_icon_size` and `bar_height` in `config.ini`. The default still follows the display scale. | Dock icons are rebuilt once when the size changes; nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
+| **v0.2.0** | **UAT, then release.** The full checklist, a new *Settings* section (every option works from the flyout, changes reach every monitor's bar, `--settings` with and without betterUI running, sizes at 100% and 150% scaling), and the open checks S-08 and D-20. Fixes ship as fix versions (e.g. `v0.1.401`) and are re-tested. | Idle CPU and memory compared with v0.1.1. | No network connections; no personal paths in the log. |
 
-The settings window comes before GPU drawing so there is a real window to
+The settings flyout comes before GPU drawing so there is something real to
 measure: if software drawing scrolls smoothly, v0.1.300 is skipped and betterUI
 never pays the extra memory.
 
@@ -95,7 +95,7 @@ Numbering rules (the last number must always count up):
 | v0.1.1 | Less CPU and memory: draws in software instead of on the GPU (about 60 MB less, no graphics driver threads), fewer taskbar/volume/network checks, efficiency mode; bar and dock slides keep pace with the screen refresh |
 | v0.1.101 | *(tag only)* Docs: roadmap to v1.0 and the plan for v0.2.0 in this README; UAT checks S-08 and D-20 |
 | v0.1.102 | *(tag only)* CI: only milestones (`x.y.0`) are published as releases; every other version is tagged |
-| v0.1.200 | *(tag only)* Settings window: *Settings…* on the bar's and the dock's right-click menus or `betterui.exe --settings`; pages Bar, Dock, Tray and General; every change applies at once |
+| v0.1.200 | *(tag only)* Settings flyout: *Settings…* on the bar's and the dock's right-click menus or `betterui.exe --settings`; tabs Bar, Dock, Tray and General; every change applies at once |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 
@@ -136,7 +136,7 @@ The [Roadmap](#roadmap) says which of these are planned for `v0.2.0` and
 | **Themes** | Selectable colour, font and shape themes for the bar, flyouts and dock, beyond the current opacity and blur settings. |
 | **Glass styles** | Choose how the bar, flyouts and dock are filled: frosted, Windows 11 Mica or Acrylic, or matte, alongside today's opacity and blur. Part of Themes. |
 | **Dock magnification** | Optional, off by default: dock icons grow as the mouse passes over them, as on macOS. |
-| **betterUI settings in Windows 11 Settings** | A betterUI page reachable from the Windows Settings app. Windows has no supported way for other apps to add their own page inside Settings, so this needs research first. The likely result is a betterUI settings window designed to match Windows 11 Settings, plus an easy way to open it. |
+| **betterUI settings in Windows 11 Settings** | A betterUI page reachable from the Windows Settings app. Windows has no supported way for other apps to add their own page inside Settings, so this needs research first. Result: not possible for other apps; betterUI has its own settings flyout instead (v0.1.200). Once betterUI is on the Microsoft Store, look at the Store app's *Advanced options* page in Windows Settings. |
 | **Replace the Windows Start flyout** | betterUI's own Start menu, drawn like the rest of the shell: pinned apps, all apps, search and power options. Opens from the dock's Start button and the Windows key. Because betterUI places it, it also stops Start opening on top of the dock on newer Windows 11 builds. Must come before the Microsoft Store release. |
 | **Microsoft Store release** | *Comes after betterUI replaces the Windows Start flyout and has its own settings page.* Publish betterUI to the Microsoft Store as an MSIX package. Microsoft signs Store packages, which fixes the [code signing](#known-issues-from-real-pc-testing) problem and the Smart App Control block. Check first: starting at sign-in from a packaged app, and the redirected `%APPDATA%` packaged apps get. The Store does take taskbar replacements: Seelen UI is listed there. |
 | **Now playing** | Show the current track (title, artist, album art) with play/pause/skip controls from any app that reports to Windows' media controls (Spotify, browsers, …), in the audio flyout or as a small bar item. Uses Windows' own media session API, so it stays local. |

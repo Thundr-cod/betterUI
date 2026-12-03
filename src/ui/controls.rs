@@ -1,4 +1,4 @@
-// Building blocks for betterUI's larger windows (the settings window now,
+// Building blocks for betterUI's flyouts and larger windows (the settings flyout now,
 // the Start menu later): a list of shapes and text that the same layout both
 // measures and paints, plus the controls drawn from it. Every control only
 // adds items and returns where it ended up, so the window does its own
@@ -13,6 +13,9 @@ pub enum Item {
     Outline(R, f32, f32, Color),
     Circle(f32, f32, f32, Color),
     Text(Text, f32, f32, Color),
+    /// Draw only inside this rectangle until the next `Unclip`.
+    Clip(R),
+    Unclip,
 }
 
 pub fn draw(frame: &Frame, items: &[Item]) {
@@ -22,6 +25,8 @@ pub fn draw(frame: &Frame, items: &[Item]) {
             Item::Outline(r, radius, stroke, c) => frame.round_rect_outline(*r, *radius, *stroke, *c),
             Item::Circle(x, y, radius, c) => frame.circle(*x, *y, *radius, *c),
             Item::Text(t, x, y, c) => frame.text(t, *x, *y, *c),
+            Item::Clip(r) => frame.clip(*r),
+            Item::Unclip => frame.unclip(),
         }
     }
 }
@@ -121,21 +126,6 @@ pub fn slider(items: &mut Vec<Item>, x: f32, cy: f32, w: f32, s: f32, value: f32
     let dot = if look.hovered && look.enabled { 7.0 } else { 5.0 } * s;
     items.push(Item::Circle(knob_x, cy, dot, fill));
     SliderPlace { hit: R::new(x - 10.0 * s, cy - 14.0 * s, w + 20.0 * s, 28.0 * s), track_x: x, track_w: w }
-}
-
-/// A row in a page list (the settings window's left side): icon, label, and
-/// an accent mark when selected.
-pub fn list_item(items: &mut Vec<Item>, r: R, icon: Text, label: Text, s: f32, selected: bool, look: Look) {
-    if selected {
-        items.push(Item::Rect(r, 4.0 * s, Color(1.0, 1.0, 1.0, 0.07)));
-        let mark_h = 16.0 * s;
-        items.push(Item::Rect(R::new(r.x, r.y + (r.h - mark_h) / 2.0, 3.0 * s, mark_h), 1.5 * s, look.accent));
-    } else if look.hovered {
-        items.push(Item::Rect(r, 4.0 * s, Color(1.0, 1.0, 1.0, 0.045)));
-    }
-    let fg = Color(1.0, 1.0, 1.0, 0.92);
-    items.push(Item::Text(icon, r.x + 14.0 * s, r.y, fg));
-    items.push(Item::Text(label, r.x + 44.0 * s, r.y, fg));
 }
 
 /// A button with a text label, `r` big.
