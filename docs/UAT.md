@@ -1,6 +1,7 @@
 # betterUI user acceptance tests
 
 Build under test: `betterui.exe` v0.0.918 (sign-off target: v0.1.0 MVP).
+**v0.1.0 passed 100% and became the MVP.** S-08 and D-20 were added after it, for the next run.
 Every expected result below was checked against the source code at commit `8a20ded`.
 
 Mark each row **P** (pass), **F** (fail, note what happened) or **N/A** (hardware not present).
@@ -27,6 +28,7 @@ Files live in `%APPDATA%\betterUI\`: `config.ini`, `dock_pins.txt`, `log.txt`, `
 | S-05 | Open the Start menu, then quit from the bar's menu while Start is still open (or right after). | Taskbar still comes back and stays visible after Start closes. | |
 | S-06 | Quit, then immediately start betterUI again. | betterUI starts normally and hides the taskbar again. | |
 | S-07 | First run only (no `%APPDATA%\betterUI\`). | Folder is created with `config.ini` defaults on first settings change, `dock_pins.txt` filled from your Windows taskbar pins, `log.txt` with a `betterUI 0.0.918 starting` line. | |
+| S-08 | First run only, with pins on the Windows taskbar that have no shortcut file (e.g. Microsoft Store, Steam). | Every taskbar pin shows on the dock, these included. (Not reproduced by the owner; the 0.0.917 automated run found Microsoft Store, Steam and Claude missing.) | |
 
 ## 2. Recovery (taskbar must never stay lost)
 
@@ -162,6 +164,7 @@ Note: device rows only show status; connecting is done in Settings.
 | D-17 | An app with no icon. | Tile with the app's first letter. | |
 | D-18 | Edit `dock_pins.txt` (reorder lines, add a `#` comment), restart. | Dock follows the new order; comment ignored. | |
 | D-19 | Bar opacity 20%. | Dock is never more see-through than 40%. (Code check: the dock reads opacity and blur only at start, so restart betterUI before judging.) | |
+| D-20 | Type in an app, right-click the dock (then the bar), close the menu with Esc or by choosing an item. | The app you were typing in still has focus; typing goes on there. (Not reproduced by the owner; seen once in the 0.0.917 automated run.) | |
 
 ### Dock visibility
 
@@ -227,7 +230,6 @@ Note: device rows only show status; connecting is done in Settings.
 
 From the README, not fixed for the MVP:
 
-- **Win+N** does nothing while the Windows taskbar is hidden.
 - **Unsigned build**: Smart App Control may block it.
 - **Auto-hide over maximized windows**: with auto-hide on, touching the screen edge doesn't bring the bar or dock up over a maximized window; the Windows key works.
 - Explorer's own volume and Bluetooth icons appear in the tray dropdown.
