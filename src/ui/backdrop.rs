@@ -57,5 +57,13 @@ pub fn set_blur(hwnd: HWND, enabled: bool) {
             size: std::mem::size_of::<AccentPolicy>(),
         };
         let _ = set(hwnd, &mut data);
+        if !enabled {
+            // Turning acrylic off also drops the window's see-through glass
+            // frame, which left the bar solid black: put it back.
+            use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
+            use windows::Win32::UI::Controls::MARGINS;
+            let margins = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        }
     }
 }
