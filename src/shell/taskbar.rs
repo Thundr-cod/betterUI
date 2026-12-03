@@ -129,14 +129,19 @@ pub fn hide() {
 /// Explorer sometimes re-shows the taskbar (for example when the mouse
 /// touches the bottom edge). Called on a short timer to undo that.
 pub fn rehide_if_visible() {
-    if quitting() || !hidden_by_us() {
+    if quitting() {
         return;
     }
-    for hwnd in taskbar_windows() {
+    let shown: Vec<HWND> = taskbar_windows().into_iter().filter(|h| unsafe { IsWindowVisible(*h).as_bool() }).collect();
+    // The state file is only checked when there is something to hide (rare),
+    // not on every tick: it's still the answer to "may we hide it?", so a
+    // `--restore-taskbar` run while betterUI is running is respected.
+    if shown.is_empty() || !hidden_by_us() {
+        return;
+    }
+    for hwnd in shown {
         unsafe {
-            if IsWindowVisible(hwnd).as_bool() {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
+            let _ = ShowWindow(hwnd, SW_HIDE);
         }
     }
 }

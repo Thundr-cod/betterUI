@@ -69,6 +69,7 @@ fn main() {
     }
 
     log::write(&format!("betterUI {} starting", env!("CARGO_PKG_VERSION")));
+    efficiency_mode();
     watchdog::start();
     log_memory_use();
     wait_for_explorer_taskbar();
@@ -96,6 +97,34 @@ fn main() {
     unsafe {
         use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
         let _ = TerminateProcess(GetCurrentProcess(), 0);
+    }
+}
+
+/// Ask Windows to run betterUI efficiently (EcoQoS, Task Manager's
+/// "Efficiency mode" leaf): on efficiency cores and at lower clock speeds
+/// where the CPU has them. Its work is small and periodic, so this saves
+/// power without slowing anything you'd notice. Timer accuracy is left as
+/// it is, so the slide animations keep their pace.
+fn efficiency_mode() {
+    use windows::Win32::System::Threading::{
+        GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    };
+    let state = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+        StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    };
+    let set = unsafe {
+        SetProcessInformation(
+            GetCurrentProcess(),
+            ProcessPowerThrottling,
+            &state as *const PROCESS_POWER_THROTTLING_STATE as *const _,
+            std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+        )
+    };
+    if let Err(e) = set {
+        log::write(&format!("efficiency mode unavailable: {e:?}"));
     }
 }
 
