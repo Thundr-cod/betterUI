@@ -17,7 +17,6 @@ use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
     WM_TIMER,
@@ -25,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::audio::WM_AUDIO_CHANGED;
 use super::popup::{self, Popup};
-use super::widgets::{self, Item, SliderStyle};
+use super::widgets::{self, Item, SliderStyle, Sliders};
 use crate::log;
 use crate::system::audio::{Audio, Flow, Level};
 use crate::system::bluetooth::{self, BtDevice};
@@ -109,8 +108,7 @@ struct Panel {
     volume: Option<Level>,
     accent: Color,
     hits: Vec<(R, Hit)>,
-    tracks: Vec<(SliderId, f32, f32)>,
-    dragging: Option<SliderId>,
+    sliders: Sliders<SliderId>,
 }
 
 thread_local! {
@@ -165,8 +163,7 @@ fn ensure_created(notify: HWND) -> Result<()> {
         volume: None,
         accent: ui::accent(),
         hits: Vec::new(),
-        tracks: Vec::new(),
-        dragging: None,
+        sliders: Sliders::new(),
     };
     PANEL.with(|c| *c.borrow_mut() = Some(panel));
     Ok(())
@@ -256,11 +253,7 @@ impl Panel {
 
     fn hide(&mut self) {
         self.popup.hide();
-        if self.dragging.take().is_some() {
-            unsafe {
-                let _ = ReleaseCapture();
-            }
-        }
+        self.sliders.release();
     }
 
     fn fit_height(&mut self) {
@@ -298,15 +291,15 @@ impl Panel {
                         self.brightness_known = true;
                     }
                 }
-                if self.dragging.is_none() {
+                if !self.sliders.dragging() {
                     self.fit_height();
                     self.popup.invalidate();
                 }
                 Some(LRESULT(0))
             }
             WM_TIMER => {
-                if self.dragging.is_none() {
-                    self.volume = self.audio.as_ref().and_then(|a| a.level(Flow::Output));
+                if !self.sliders.dragging() {
+                    self.volume =self.audio.as_ref().and_then(|a| a.level(Flow::Output));
                     self.fetch(false);
                     self.popup.invalidate();
                 }
@@ -318,17 +311,11 @@ impl Panel {
                 Some(LRESULT(0))
             }
             WM_MOUSEMOVE => {
-                if let Some(id) = self.dragging {
-                    self.drag_to(id, window::client_point(lp).0);
-                }
+                self.drag_to(window::client_point(lp).0);
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
-                if self.dragging.take().is_some() {
-                    unsafe {
-                        let _ = ReleaseCapture();
-                    }
-                }
+                self.sliders.release();
                 Some(LRESULT(0))
             }
             WM_MOUSEWHEEL => {
@@ -384,8 +371,9 @@ impl Panel {
         self.popup.invalidate();
     }
 
-    fn drag_to(&mut self, id: SliderId, x: f32) {
-        if let Some(v) = widgets::track_value(&self.tracks, id, x) {
+    /// Move the slider being dragged (if any) to the mouse at `x`.
+    fn drag_to(&mut self, x: f32) {
+        if let Some((id, v)) = self.sliders.drag_value(x) {
             self.set_value(id, v);
         }
     }
@@ -457,11 +445,8 @@ impl Panel {
                 self.popup.invalidate();
             }
             Hit::Slider(id) => {
-                self.dragging = Some(id);
-                unsafe {
-                    SetCapture(self.popup.hwnd);
-                }
-                self.drag_to(id, x);
+                self.sliders.grab(self.popup.hwnd, id);
+                self.drag_to(x);
             }
         }
     }
@@ -469,10 +454,8 @@ impl Panel {
     // ---- Layout ------------------------------------------------------------
 
     fn measure_height(&mut self) -> i32 {
-        match self.layout() {
-            Ok((_, h)) => h.ceil() as i32,
-            Err(_) => (200.0 * self.scale()) as i32,
-        }
+        let layout = self.layout();
+        self.popup.height_of(layout)
     }
 
     fn layout(&mut self) -> Result<(Vec<Item>, f32)> {
@@ -484,7 +467,7 @@ impl Panel {
             Kind::ControlCenter => self.layout_control_center(&mut items, &mut hits, &mut tracks)?,
         };
         self.hits = hits;
-        self.tracks = tracks;
+        self.sliders.set_tracks(tracks);
         Ok((items, h))
     }
 
@@ -661,9 +644,6 @@ impl Panel {
 
     fn paint(&mut self) -> Result<()> {
         let (items, _) = self.layout()?;
-        let Some(frame) = self.popup.begin() else { return Ok(()) };
-        let frame = frame?;
-        widgets::draw(&frame, &items);
-        self.popup.gfx.end(frame)
+        self.popup.paint_items(&items)
     }
 }

@@ -12,9 +12,7 @@ use std::os::windows::process::CommandExt;
 use std::process::Command;
 
 use windows::Win32::Foundation::CloseHandle;
-use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
-
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE, PROCESS_SYNCHRONIZE};
 
 /// Start a watchdog for this process. It goes through a short-lived middle
 /// process so the watchdog isn't betterUI's child: Task Manager's End task
@@ -22,7 +20,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub fn start() {
     let Ok(exe) = std::env::current_exe() else { return };
     let pid = std::process::id();
-    if let Err(e) = Command::new(exe).arg(format!("--watchdog-start={pid}")).creation_flags(CREATE_NO_WINDOW).spawn() {
+    if let Err(e) = Command::new(exe).arg(format!("--watchdog-start={pid}")).creation_flags(CREATE_NO_WINDOW.0).spawn() {
         crate::log::write(&format!("could not start the watchdog: {e}"));
     }
 }
@@ -30,7 +28,7 @@ pub fn start() {
 /// The middle process: start the real watchdog and exit straight away.
 pub fn start_detached(pid: u32) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = Command::new(exe).arg(format!("--watchdog={pid}")).creation_flags(CREATE_NO_WINDOW).spawn();
+        let _ = Command::new(exe).arg(format!("--watchdog={pid}")).creation_flags(CREATE_NO_WINDOW.0).spawn();
     }
 }
 

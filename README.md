@@ -41,7 +41,7 @@ Numbering rules (the last number must always count up):
 | v0.0.3 | Dock |
 | v0.0.4 | Docs: future work plan |
 | v0.0.5 | System tray dropdown (MVP feature-complete) |
-| v0.1.0 | MVP, after testing on a real PC (planned) |
+| v0.1.0 | MVP: tested on a real PC (UAT), plus the pre-MVP audit fixes |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release.
 
@@ -55,7 +55,7 @@ Found while testing on a real Windows 11 PC (v0.0.801 to v0.0.805) and not fixed
 | --- | --- |
 | **Win+N does nothing** | The notification center doesn't open while betterUI has the Windows taskbar hidden. Win+A and the other shortcuts work. Possible fix: open it with the `ms-actioncenter:` link, from Win+N or from clicking the bar's clock. |
 | **Code signing** | The SignPath Foundation application was not approved, so builds stay unsigned and Smart App Control blocks them. Pick another way to sign the exe. |
-| **Start opens touching the dock** | On newer Windows 11 builds Start is drawn in a full-screen window (StartMenuExperienceHost), which betterUI leaves alone, so Start isn't lifted above the dock (both from the dock's Start button and the Windows key). |
+| **Start opens touching the dock** | Windows places Start where its own (hidden) taskbar would be, so it opens against the dock (on older Windows 11 builds, partly over it). betterUI doesn't move it: the window hook that did cost CPU on every mouse move and didn't work on newer builds. betterUI's own Start menu (below) fixes this. |
 | **Some tray icons are missing** | Icons of apps running with higher rights (e.g. NVIDIA's) don't appear in the tray dropdown, likely because they don't receive betterUI's request to re-send their icons. They are still in the Windows tray after quitting. |
 | **First run misses some taskbar pins** | The dock is filled only from the taskbar's pinned shortcut files, so pins without one (Microsoft Store, Steam, Claude on the test PC) are left out. Pin them on the dock by hand. |
 
@@ -79,7 +79,7 @@ These are planned for after `v0.1.0` and are **not** part of the MVP.
 | **Start button on the top bar** | A clickable Start button at the left end of the top bar too (the dock has one since v0.0.900). |
 | **Drag to rearrange dock icons** | Drag a pinned icon along the dock to change its place; the new order is saved to `dock_pins.txt`. Today the order can only be changed by editing that file. |
 | **Dock opacity setting** | A *Dock opacity* choice on the dock's right-click menu, like the bar's *Bar opacity* (20–100%). Today the dock follows the bar's opacity, at 40% or more. |
-| **Hide the dock while Start is open** | An option to slide the dock away while the Start menu is open, instead of moving Start up above it (today's behaviour). |
+| **Hide the dock while Start is open** | An option to slide the dock away while the Start menu is open, so Start never opens against or over it. |
 | **Sync pins with the Windows taskbar** | Apps pinned to the Windows taskbar show up pinned on the dock, and pinning or unpinning on the dock does the same on the Windows taskbar, so the two lists stay the same both ways. |
 | **Custom app icons** | A section in betterUI's settings to upload your own icon for any app on the dock, replacing the one Windows provides. |
 | **Themes** | Selectable colour, font and shape themes for the bar, flyouts and dock, beyond the current opacity and blur settings. |

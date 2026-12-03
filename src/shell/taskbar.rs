@@ -16,9 +16,10 @@ use std::path::PathBuf;
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, TRUE};
 use windows::Win32::UI::Shell::{SHAppBarMessage, APPBARDATA};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE,
+    EnumWindows, IsWindowVisible, ShowWindow, SW_HIDE,
     SW_SHOWNA,
 };
+use crate::system::apps::window_pid;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 
 use super::appbar::{ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE};
@@ -65,9 +66,7 @@ fn taskbar_windows() -> Vec<HWND> {
         let list = &mut *(lparam.0 as *mut Vec<HWND>);
         let name = crate::system::apps::class_name(hwnd);
         // Skip betterUI's own tray host window (same class name, see tray.rs).
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if (name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd") && pid != GetCurrentProcessId() {
+        if (name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd") && window_pid(hwnd) != GetCurrentProcessId() {
             list.push(hwnd);
         }
         TRUE
@@ -229,11 +228,7 @@ fn front_is_explorer() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
     unsafe {
         match FindWindowW(w!("Shell_TrayWnd"), None) {
-            Ok(h) => {
-                let mut pid = 0u32;
-                GetWindowThreadProcessId(h, Some(&mut pid));
-                pid != GetCurrentProcessId()
-            }
+            Ok(h) => window_pid(h) != GetCurrentProcessId(),
             Err(_) => false,
         }
     }

@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
+use super::widgets::{self, Item};
 use crate::ui::render::{Frame, Gfx};
 use crate::ui::{backdrop, panel_bg, window};
 
@@ -105,6 +106,23 @@ impl Popup {
 
     pub fn invalidate(&self) {
         window::invalidate(self.hwnd);
+    }
+
+    /// The window height for content laid out as `layout` (items and
+    /// height), with a fallback if the layout failed.
+    pub fn height_of(&self, layout: Result<(Vec<Item>, f32)>) -> i32 {
+        match layout {
+            Ok((_, h)) => h.ceil() as i32,
+            Err(_) => (200.0 * self.scale()) as i32,
+        }
+    }
+
+    /// Paint laid-out items on the flyout's background.
+    pub fn paint_items(&mut self, items: &[Item]) -> Result<()> {
+        let Some(frame) = self.begin() else { return Ok(()) };
+        let frame = frame?;
+        widgets::draw(&frame, items);
+        self.gfx.end(frame)
     }
 
     /// Start a frame with the flyout's background drawn. None while the

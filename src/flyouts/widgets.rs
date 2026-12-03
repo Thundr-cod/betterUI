@@ -3,7 +3,9 @@
 // slider row.
 
 use windows::core::Result;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 
 use crate::ui::render::{Color, Frame, Gfx, Text};
 use crate::ui::{R, DIM, FAINT, FG};
@@ -73,8 +75,48 @@ pub fn slider(st: &SliderStyle, items: &mut Vec<Item>, y: f32, glyph: &str, valu
     Ok(Slider { button, track_hit: R::new(track_x - 10.0 * s, y, track_w + 20.0 * s, row_h), track_x, track_w })
 }
 
-/// The 0..1 value at `x` on the slider `id`, from the tracks recorded as
-/// (id, track x, track width) when laid out.
-pub fn track_value<T: PartialEq>(tracks: &[(T, f32, f32)], id: T, x: f32) -> Option<f32> {
-    tracks.iter().find(|(t, _, _)| *t == id).filter(|(_, _, w)| *w > 0.0).map(|&(_, tx, tw)| (x - tx) / tw)
+/// A flyout's sliders as last laid out, and the one being dragged (which
+/// holds the mouse capture until released).
+pub struct Sliders<T> {
+    /// (slider, track x, track width)
+    tracks: Vec<(T, f32, f32)>,
+    dragging: Option<T>,
+}
+
+impl<T: Copy + PartialEq> Sliders<T> {
+    pub fn new() -> Self {
+        Self { tracks: Vec::new(), dragging: None }
+    }
+
+    /// Where the sliders were just laid out: (slider, track x, track width).
+    pub fn set_tracks(&mut self, tracks: Vec<(T, f32, f32)>) {
+        self.tracks = tracks;
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.dragging.is_some()
+    }
+
+    /// Mouse down on a slider's track: drag it until `release`.
+    pub fn grab(&mut self, hwnd: HWND, id: T) {
+        self.dragging = Some(id);
+        unsafe {
+            SetCapture(hwnd);
+        }
+    }
+
+    pub fn release(&mut self) {
+        if self.dragging.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+    }
+
+    /// The slider being dragged and its 0..1 value with the mouse at `x`.
+    pub fn drag_value(&self, x: f32) -> Option<(T, f32)> {
+        let id = self.dragging?;
+        let &(_, tx, tw) = self.tracks.iter().find(|(t, _, _)| *t == id).filter(|(_, _, w)| *w > 0.0)?;
+        Some((id, (x - tx) / tw))
+    }
 }

@@ -54,10 +54,13 @@ fn main() {
         return;
     }
 
-    // If anything ever panics, put the taskbar back before the process dies.
+    // If anything ever panics, put the taskbar back and end betterUI. A
+    // panic on a background thread wouldn't end the process by itself, and
+    // betterUI would keep running with nothing keeping the taskbar hidden.
     std::panic::set_hook(Box::new(|info| {
         log::write(&format!("PANIC: {info}"));
         taskbar::restore();
+        std::process::abort();
     }));
 
     unsafe {
@@ -66,7 +69,6 @@ fn main() {
     }
 
     log::write(&format!("betterUI {} starting", env!("CARGO_PKG_VERSION")));
-    storage::remove_legacy_files();
     watchdog::start();
     log_memory_use();
     wait_for_explorer_taskbar();
