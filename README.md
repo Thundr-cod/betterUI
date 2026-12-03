@@ -80,10 +80,29 @@ These are planned for after `v0.1.0` and are **not** part of the MVP.
 | **Sync pins with the Windows taskbar** | Apps pinned to the Windows taskbar show up pinned on the dock, and pinning or unpinning on the dock does the same on the Windows taskbar, so the two lists stay the same both ways. |
 | **Custom app icons** | A section in betterUI's settings to upload your own icon for any app on the dock, replacing the one Windows provides. |
 | **Themes** | Selectable colour, font and shape themes for the bar, flyouts and dock, beyond the current opacity and blur settings. |
+| **Glass styles** | Choose how the bar, flyouts and dock are filled: frosted, Windows 11 Mica or Acrylic, or matte, alongside today's opacity and blur. Part of Themes. |
+| **Dock magnification** | Optional, off by default: dock icons grow as the mouse passes over them, as on macOS. |
 | **betterUI settings in Windows 11 Settings** | A betterUI page reachable from the Windows Settings app. Windows has no supported way for other apps to add their own page inside Settings, so this needs research first. The likely result is a betterUI settings window designed to match Windows 11 Settings, plus an easy way to open it. |
+| **Microsoft Store release** | *Comes after betterUI replaces the Windows Start flyout and has its own settings page.* Publish betterUI to the Microsoft Store as an MSIX package. Microsoft signs Store packages, which fixes the [code signing](#known-issues-from-real-pc-testing) problem and the Smart App Control block. Check first: starting at sign-in from a packaged app, the redirected `%APPDATA%` packaged apps get, and whether the Store accepts an app that hides the Windows taskbar. |
+| **Now playing** | Show the current track (title, artist, album art) with play/pause/skip controls from any app that reports to Windows' media controls (Spotify, browsers, …), in the audio flyout or as a small bar item. Uses Windows' own media session API, so it stays local. |
+| **One key to mute the mic** | A global hotkey that mutes or unmutes the default microphone in every app, with a muted-mic icon on the bar while it's off. |
+| **Mic and camera in use** | A small indicator on the bar while any app is using the microphone or camera, with the app's name on hover. |
 | **Square or rounded windows toggle** | A setting to choose square or rounded corners for betterUI's own flyouts and dock. |
 | **Adjustable flyout shadows** | The shadows around the flyouts the bar's buttons open are barely visible at any bar opacity and look unfinished. Add a setting (right-click menu and `config.ini`) to make them more or less pronounced. |
 | **Motion polish** | Small animations that make the bar, flyouts and dock feel smooth. See [Motion polish](#motion-polish) below. |
+
+### Ideas to consider
+
+Not planned yet. Each needs a decision before it moves to New features.
+
+| Idea | Notes |
+| --- | --- |
+| **Synced lyrics** | Lyrics for the Now playing track. Needs an online lyrics service, which breaks the [privacy policy](#privacy-policy)'s "no network connections", so it would have to be opt-in with a clear note. |
+| **Clipboard history and file shelf** | One utility for both: recent clipboard items, plus a place to drop files to pick up later. Windows already has Win+V for clipboard history, so it must offer more than that, and stored clipboard contents need care for privacy. |
+| **Search from betterUI** | Open Windows Search or PowerToys Run from betterUI (a bar button or a shortcut) instead of building a search of our own. |
+| **Virtual desktops** | Show the current desktop on the bar and switch between them. Windows' virtual desktop API is undocumented and changes between builds, so this may break with Windows updates. |
+| **Calendar flyout** *(hard maybe)* | Clicking the bar's clock opens a month view. Could also open the notification center, which would get around the Win+N known issue. |
+| **Widgets** *(hard maybe)* | Desktop widgets such as a clock, calendar or notes. A large piece of work for a taskbar replacement. |
 
 ### Motion polish
 
