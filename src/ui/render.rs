@@ -11,11 +11,12 @@
 use windows::core::{Result, HSTRING};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
+    D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F,
     D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, ID2D1HwndRenderTarget, ID2D1SolidColorBrush,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1Factory, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, ID2D1DCRenderTarget, ID2D1HwndRenderTarget, ID2D1RenderTarget,
+    ID2D1SolidColorBrush,
     D2D1_DRAW_TEXT_OPTIONS_NONE, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT,
     D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_PRESENT_OPTIONS_NONE,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -61,7 +62,10 @@ pub struct Gfx {
     d2d: ID2D1Factory,
     dwrite: IDWriteFactory,
     target: Option<ID2D1HwndRenderTarget>,
+    /// Used instead of `target` by `new_opaque` windows.
+    dc_target: Option<ID2D1DCRenderTarget>,
     brush: Option<ID2D1SolidColorBrush>,
+    opaque: bool,
 }
 
 impl Gfx {
@@ -69,8 +73,18 @@ impl Gfx {
         unsafe {
             let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            Ok(Self { generation: 0, d2d, dwrite, target: None, brush: None })
+            Ok(Self { generation: 0, d2d, dwrite, target: None, dc_target: None, brush: None, opaque: false })
         }
+    }
+
+    /// For an opaque window that opens and closes (the settings window):
+    /// draws into a GDI bitmap that is then copied to the window, instead of
+    /// a window render target. Measured at 1440x1020: after the window
+    /// closes, a window render target leaves about 9 MB of freed memory
+    /// that Windows' heap keeps for good; this leaves about 2 MB. No
+    /// transparency: the window must paint every pixel.
+    pub fn new_opaque() -> Result<Self> {
+        Ok(Self { opaque: true, ..Self::new()? })
     }
 
     pub fn text_format(&self, family: &str, size: f32, weight: i32) -> Result<IDWriteTextFormat> {
@@ -137,6 +151,9 @@ impl Gfx {
     /// Start a frame. Creates the render target on first use (or after the
     /// last one failed) and clears to fully transparent.
     pub fn begin(&mut self, hwnd: HWND, w: u32, h: u32) -> Result<Frame> {
+        if self.opaque {
+            return self.begin_dc(hwnd, w, h);
+        }
         if self.target.is_none() {
             let props = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -168,21 +185,63 @@ impl Gfx {
             target.BeginDraw();
             target.Clear(Some(&Color(0.0, 0.0, 0.0, 0.0).d2d()));
         }
-        Ok(Frame { target, brush })
+        Ok(Frame { target: target.into(), brush, hwnd, hdc: None })
+    }
+
+    /// `begin` for `new_opaque`: draw for the window's device context.
+    fn begin_dc(&mut self, hwnd: HWND, w: u32, h: u32) -> Result<Frame> {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{GetDC, ReleaseDC};
+        if self.dc_target.is_none() {
+            let props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
+            };
+            unsafe {
+                let target = self.d2d.CreateDCRenderTarget(&props)?;
+                let brush = target.CreateSolidColorBrush(&Color(1.0, 1.0, 1.0, 1.0).d2d(), None)?;
+                self.dc_target = Some(target);
+                self.brush = Some(brush);
+                self.generation += 1;
+            }
+        }
+        let target = self.dc_target.clone().unwrap();
+        let brush = self.brush.clone().unwrap();
+        unsafe {
+            let hdc = GetDC(hwnd);
+            let rc = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
+            if let Err(e) = target.BindDC(hdc, &rc) {
+                ReleaseDC(hwnd, hdc);
+                return Err(e);
+            }
+            target.BeginDraw();
+            target.Clear(Some(&Color(0.0, 0.0, 0.0, 1.0).d2d()));
+            Ok(Frame { target: target.into(), brush, hwnd, hdc: Some(hdc) })
+        }
     }
 
     /// Finish a frame. If the GPU device was lost, the target is dropped and
     /// recreated on the next frame.
     pub fn end(&mut self, frame: Frame) -> Result<()> {
         let r = unsafe { frame.target.EndDraw(None, None) };
+        if let Some(hdc) = frame.hdc {
+            unsafe {
+                windows::Win32::Graphics::Gdi::ReleaseDC(frame.hwnd, hdc);
+            }
+        }
         if r.is_err() {
             // The graphics device was reset (sleep, driver update, display
             // change): drop the target so the next paint makes a new one, and
             // ask for that paint now so the window doesn't stay blank.
             self.target = None;
+            self.dc_target = None;
             self.brush = None;
             unsafe {
-                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(frame.target.GetHwnd(), None, false);
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(frame.hwnd, None, false);
             }
         }
         r
@@ -190,8 +249,11 @@ impl Gfx {
 }
 
 pub struct Frame {
-    target: ID2D1HwndRenderTarget,
+    target: ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
+    hwnd: HWND,
+    /// The window's device context, for `new_opaque` targets.
+    hdc: Option<windows::Win32::Graphics::Gdi::HDC>,
 }
 
 impl Frame {

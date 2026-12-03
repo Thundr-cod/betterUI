@@ -280,7 +280,7 @@ fn create() -> Result<()> {
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption as *const _ as *const _, 4);
     }
 
-    let gfx = Gfx::new()?;
+    let gfx = Gfx::new_opaque()?;
     let fonts = make_fonts(&gfx, s)?;
     let mut rc = RECT::default();
     unsafe {
