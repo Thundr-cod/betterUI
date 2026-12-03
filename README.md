@@ -22,7 +22,7 @@ about 0.2–0.3% of one core and committed memory from about 73 MB to 13 MB.
 
 Each minor version finishes one area, and every feature on the way gets its
 own tagged version (`v0.2.1`, `v0.2.2`, … toward `v0.3.0`). Toward `v0.2.0`
-they are `v0.1.200`, `v0.1.300`, … because `v0.1.101` was a docs change (see
+they are `v0.1.200`, `v0.1.300`, … because `v0.1.101` and `v0.1.102` were docs and CI changes (see
 the numbering rules under [Versions](#versions)). Only the milestones
 (`v0.2.0`, `v0.3.0`, …) are published as releases, and each ships only after
 the [acceptance test](docs/UAT.md) passes: the whole checklist plus a new
@@ -70,7 +70,7 @@ No installer and no other software needed. See the
 ## Versions
 
 Every pull request raises the version in `Cargo.toml` (CI checks this), and
-merging it tags that commit `v<version>`. From `v0.1.101` on, only milestones
+merging it tags that commit `v<version>`. From `v0.1.102` on, only milestones
 (`x.y.0`: `v0.2.0`, `v0.3.0`, … `v1.0.0`) are published on the Releases page;
 the exe for every version in between is in its GitHub Actions run, under the
 *betterui* artifact. Releases before `v0.1.0` are pre-releases. `v0.1.0` is
@@ -94,6 +94,7 @@ Numbering rules (the last number must always count up):
 | v0.1.0 | MVP: tested on a real PC (UAT), plus the pre-MVP audit fixes |
 | v0.1.1 | Less CPU and memory: draws in software instead of on the GPU (about 60 MB less, no graphics driver threads), fewer taskbar/volume/network checks, efficiency mode; bar and dock slides keep pace with the screen refresh |
 | v0.1.101 | *(tag only)* Docs: roadmap to v1.0 and the plan for v0.2.0 in this README; UAT checks S-08 and D-20 |
+| v0.1.102 | *(tag only)* CI: only milestones (`x.y.0`) are published as releases; every other version is tagged |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 
