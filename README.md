@@ -55,6 +55,9 @@ Found while testing on a real Windows 11 PC (v0.0.801 to v0.0.805) and not fixed
 | --- | --- |
 | **Win+N does nothing** | The notification center doesn't open while betterUI has the Windows taskbar hidden. Win+A and the other shortcuts work. Possible fix: open it with the `ms-actioncenter:` link, from Win+N or from clicking the bar's clock. |
 | **Code signing** | The SignPath Foundation application was not approved, so builds stay unsigned and Smart App Control blocks them. Pick another way to sign the exe. |
+| **Start opens touching the dock** | On newer Windows 11 builds Start is drawn in a full-screen window (StartMenuExperienceHost), which betterUI leaves alone, so Start isn't lifted above the dock (both from the dock's Start button and the Windows key). |
+| **Some tray icons are missing** | Icons of apps running with higher rights (e.g. NVIDIA's) don't appear in the tray dropdown, likely because they don't receive betterUI's request to re-send their icons. They are still in the Windows tray after quitting. |
+| **First run misses some taskbar pins** | The dock is filled only from the taskbar's pinned shortcut files, so pins without one (Microsoft Store, Steam, Claude on the test PC) are left out. Pin them on the dock by hand. |
 
 Tested on real hardware and working: multiple monitors, brightness on DDC/CI
 monitors, tray click forwarding, the dock divider and icon fixes (v0.0.803),
