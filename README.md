@@ -2,7 +2,7 @@
 
 A lightweight, native desktop shell for Windows 11: a top bar and a dock that
 replace the Windows taskbar. Written in Rust against the Win32 API directly,
-with no web view, so it starts instantly and uses a few MB of RAM.
+with no web view, so it starts instantly and uses about 15 MB of memory.
 
 ## Status
 
@@ -42,6 +42,7 @@ Numbering rules (the last number must always count up):
 | v0.0.4 | Docs: future work plan |
 | v0.0.5 | System tray dropdown (MVP feature-complete) |
 | v0.1.0 | MVP: tested on a real PC (UAT), plus the pre-MVP audit fixes |
+| v0.1.1 | Less CPU and memory: draws in software instead of on the GPU (about 60 MB less, no graphics driver threads), fewer taskbar/volume/network checks, efficiency mode; bar and dock slides keep pace with the screen refresh |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release.
 
