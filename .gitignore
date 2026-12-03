@@ -1,3 +1,4 @@
 /target
 build.log
-/docs
+/docs/*
+!/docs/UAT.md
