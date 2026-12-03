@@ -59,16 +59,28 @@ jobs:
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           echo "version=$v" >> "$GITHUB_OUTPUT"
           if [[ "$v" == 0.0.* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+          # Milestones (x.y.0, e.g. 0.2.0) get a published release; every other
+          # version only gets its tag.
+          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.0$ ]]; then echo "milestone=true" >> "$GITHUB_OUTPUT"; else echo "milestone=false" >> "$GITHUB_OUTPUT"; fi
           if git ls-remote --exit-code --tags origin "refs/tags/v$v" > /dev/null; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Every merge to main that raises the version publishes a release
-      # tagged v<version>. 0.0.x releases are pre-releases; 0.1.0 is the MVP.
+      # Every merge to main that raises the version is tagged v<version>, so
+      # each version is used once. Only milestones (x.y.0) are published as a
+      # release with the exe; for the versions in between, the exe is in this
+      # run's "betterui" artifact. 0.0.x releases were pre-releases.
+      - name: Tag v${{ steps.version.outputs.version }}
+        if: github.event_name == 'push' && steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'false'
+        shell: bash
+        run: |
+          git tag "v${{ steps.version.outputs.version }}" "$GITHUB_SHA"
+          git push origin "v${{ steps.version.outputs.version }}"
+
       - name: Publish release v${{ steps.version.outputs.version }}
-        if: github.event_name == 'push' && steps.version.outputs.exists == 'false'
+        if: github.event_name == 'push' && steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
@@ -170,8 +182,8 @@ jobs:
           echo "newest release: ${last:-none}   this PR: $new"
           if [ -n "$last" ]; then
             if [ "$new" = "$last" ] || [ "$(printf '%s\n%s\n' "$last" "$new" | sort -V | tail -n1)" != "$new" ]; then
-              echo "::error title=Version not raised::Raise 'version' in Cargo.toml above $last (this PR has $new). Each PR becomes one release."
+              echo "::error title=Version not raised::Raise 'version' in Cargo.toml above $last (this PR has $new). Each PR becomes one tagged version."
               exit 1
             fi
           fi
-          echo "Merging this PR will publish release v$new"
+          if [[ "$new" =~ ^[0-9]+\.[0-9]+\.0$ ]]; then echo "Merging this PR will publish release v$new"; else echo "Merging this PR will tag v$new (releases are published only for x.y.0 milestones)"; fi
