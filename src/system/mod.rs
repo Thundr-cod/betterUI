@@ -9,3 +9,9 @@ pub mod policy;
 pub mod procinfo;
 pub mod radios;
 pub mod sysinfo;
+
+/// The text in a UTF-16 buffer Windows filled, up to its first null.
+pub fn wide_str(buf: &[u16]) -> String {
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16_lossy(&buf[..len])
+}

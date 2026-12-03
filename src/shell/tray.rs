@@ -23,7 +23,7 @@ use windows::core::{w, Result, GUID};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CopyIcon, DefWindowProcW, DestroyIcon, FindWindowExW, FindWindowW, GetWindowThreadProcessId, IsWindow,
+    CopyIcon, DefWindowProcW, DestroyIcon, FindWindowExW, FindWindowW, IsWindow,
     KillTimer, PostMessageW, RegisterWindowMessageW, SendMessageTimeoutW, SetTimer, SetWindowPos, HICON,
     HWND_BROADCAST, HWND_TOPMOST, SMTO_ABORTIFHUNG, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WM_COPYDATA,
     WM_TIMER, WM_USER, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -113,11 +113,6 @@ struct Host {
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
-}
-
-fn wide_to_string(buf: &[u16]) -> String {
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    String::from_utf16_lossy(&buf[..len])
 }
 
 fn handle(v: u32) -> *mut core::ffi::c_void {
@@ -240,8 +235,7 @@ pub fn click(icon: &TrayIcon, right: bool, x: i32, y: i32) {
     }
     unsafe {
         // Let the app bring its menu/window to the front.
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(icon.owner, Some(&mut pid));
+        let pid = crate::system::apps::window_pid(icon.owner);
         if pid != 0 {
             let _ = AllowSetForegroundWindow(pid);
         }
@@ -398,7 +392,7 @@ fn record(cds: &COPYDATASTRUCT) {
                     }
                 }
                 if nid.flags & NIF_TIP != 0 {
-                    icon.tip = wide_to_string(&nid.tip);
+                    icon.tip = crate::system::wide_str(&nid.tip);
                 }
                 if nid.flags & NIF_STATE != 0 && nid.state_mask & NIS_HIDDEN != 0 {
                     icon.hidden = nid.state & NIS_HIDDEN != 0;
@@ -464,5 +458,54 @@ mod tests {
         let m = parse(&cds(&mut long, size + 512)).unwrap();
         let magic = m.magic;
         assert_eq!(magic, 0xABAB_ABAB);
+    }
+
+    /// Send one tray message the way an app does (no icon handle, so no
+    /// real icon is needed).
+    fn send(message: u32, owner: u32, uid: u32, guid: Option<GUID>, tip: &str) {
+        let mut m: TrayMessage = unsafe { std::mem::zeroed() };
+        m.message = message;
+        m.nid.hwnd = owner;
+        m.nid.uid = uid;
+        m.nid.flags = NIF_TIP | NIF_MESSAGE;
+        m.nid.callback_message = WM_USER + 7;
+        if let Some(g) = guid {
+            m.nid.flags |= NIF_GUID;
+            m.nid.guid = g;
+        }
+        for (i, c) in tip.encode_utf16().enumerate() {
+            m.nid.tip[i] = c;
+        }
+        let size = std::mem::size_of::<TrayMessage>();
+        let mut bytes = vec![0u8; size];
+        unsafe { std::ptr::copy_nonoverlapping(&m as *const TrayMessage as *const u8, bytes.as_mut_ptr(), size) };
+        record(&cds(&mut bytes, size));
+    }
+
+    fn tips() -> Vec<String> {
+        HOST.with(|h| h.borrow().as_ref().unwrap().icons.iter().map(|i| i.tip.clone()).collect())
+    }
+
+    #[test]
+    fn icons_are_added_changed_and_removed_by_window_and_id_or_by_guid() {
+        HOST.with(|h| *h.borrow_mut() = Some(Host { icons: Vec::new(), taskbar_created: 0, last_broadcast: None, on_change: || {} }));
+        let guid = GUID::from_u128(0x1234);
+
+        send(NIM_ADD, 0x10, 1, None, "a");
+        send(NIM_ADD, 0x10, 2, None, "b");
+        send(NIM_ADD, 0x20, 1, Some(guid), "g");
+        assert_eq!(tips(), ["a", "b", "g"]);
+
+        // Same window, same id: changes that icon only.
+        send(NIM_MODIFY, 0x10, 2, None, "b2");
+        // Matched by GUID even if the window and id differ.
+        send(NIM_MODIFY, 0x99, 9, Some(guid), "g2");
+        assert_eq!(tips(), ["a", "b2", "g2"]);
+
+        send(NIM_DELETE, 0x10, 1, None, "");
+        send(NIM_DELETE, 0x99, 9, Some(guid), "");
+        // Deleting an icon that was never added changes nothing.
+        send(NIM_DELETE, 0x30, 1, None, "");
+        assert_eq!(tips(), ["b2"]);
     }
 }

@@ -41,7 +41,7 @@ Numbering rules (the last number must always count up):
 | v0.0.3 | Dock |
 | v0.0.4 | Docs: future work plan |
 | v0.0.5 | System tray dropdown (MVP feature-complete) |
-| v0.1.0 | MVP, after testing on a real PC (planned) |
+| v0.1.0 | MVP: tested on a real PC (UAT), plus the pre-MVP audit fixes |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release.
 

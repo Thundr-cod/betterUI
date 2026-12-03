@@ -10,6 +10,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use windows::core::{w, PCWSTR};
+use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ,
 };
@@ -17,7 +18,6 @@ use windows::Win32::System::Registry::{
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 const VALUE: PCWSTR = w!("betterUI");
 const TASK: &str = "betterUI";
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The command line Windows runs at sign-in, if betterUI is registered.
 fn run_key_command() -> Option<String> {
@@ -37,8 +37,7 @@ fn run_key_command() -> Option<String> {
     if rc.is_err() {
         return None;
     }
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(String::from_utf16_lossy(&buf[..len]))
+    Some(crate::system::wide_str(&buf))
 }
 
 fn current_command() -> Option<String> {
@@ -134,7 +133,7 @@ fn is_dev_build(exe: &str) -> bool {
 }
 
 fn schtasks(args: &[&str]) -> Option<String> {
-    let out = Command::new("schtasks.exe").args(args).creation_flags(CREATE_NO_WINDOW).output().ok()?;
+    let out = Command::new("schtasks.exe").args(args).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
     if out.status.success() {
         Some(String::from_utf8_lossy(&out.stdout).to_string())
     } else {
@@ -147,20 +146,24 @@ fn schtasks(args: &[&str]) -> Option<String> {
     }
 }
 
-/// The exe the sign-in task runs, if the task exists.
+/// The exe the sign-in task runs, if the task exists. Read through the Task
+/// Scheduler itself: schtasks.exe prints in the console's code page, where a
+/// path with letters like "Ø" comes back as "O".
 fn task_command() -> Option<String> {
-    let out = Command::new("schtasks.exe")
-        .args(["/Query", "/TN", TASK, "/XML"])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
+    use windows::core::{Interface, BSTR, VARIANT};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::TaskScheduler::{IExecAction, ITaskService, TaskScheduler};
+    unsafe {
+        // Already done on the UI thread; `--start-with-windows` comes here first.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let service: ITaskService = CoCreateInstance(&TaskScheduler, None, CLSCTX_INPROC_SERVER).ok()?;
+        service.Connect(&VARIANT::default(), &VARIANT::default(), &VARIANT::default(), &VARIANT::default()).ok()?;
+        let task = service.GetFolder(&BSTR::from("\\")).ok()?.GetTask(&BSTR::from(TASK)).ok()?;
+        let action: IExecAction = task.Definition().ok()?.Actions().ok()?.get_Item(1).ok()?.cast().ok()?;
+        let mut path = BSTR::new();
+        action.Path(&mut path).ok()?;
+        Some(path.to_string().trim().trim_matches('"').to_string())
     }
-    let xml = String::from_utf8_lossy(&out.stdout).to_string();
-    let start = xml.find("<Command>")? + "<Command>".len();
-    let end = xml[start..].find("</Command>")? + start;
-    Some(xml_unescape(xml[start..end].trim()).trim_matches('"').to_string())
 }
 
 fn create_task(cmd: &str) -> bool {
@@ -240,10 +243,6 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-fn xml_unescape(s: &str) -> String {
-    s.replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
-}
-
 fn set_run_key(cmd: &str) {
     let wide: Vec<u16> = cmd.encode_utf16().chain(std::iter::once(0)).collect();
     let rc = unsafe {
@@ -272,12 +271,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn task_xml_round_trips_the_exe_path() {
+    fn task_xml_escapes_the_exe_path() {
         let exe = r"C:\Users\A & B\Downloads\betterui.exe";
         let xml = task_xml("PC\\a", &xml_escape(exe));
-        let start = xml.find("<Command>").unwrap() + "<Command>".len();
-        let end = xml.find("</Command>").unwrap();
-        assert_eq!(xml_unescape(&xml[start..end]).trim_matches('"'), exe);
+        assert!(xml.contains(r#"<Command>"C:\Users\A &amp; B\Downloads\betterui.exe"</Command>"#));
         assert!(xml.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
     }
 

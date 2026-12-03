@@ -22,7 +22,7 @@ use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetCursorPos, GetForegroundWindow, GetWindowThreadProcessId, IsIconic, PostMessageW,
+    DestroyWindow, GetCursorPos, GetForegroundWindow, IsIconic, PostMessageW,
     SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_MBUTTONUP,
     WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -43,6 +43,7 @@ use crate::ui::{self, backdrop, panel_bg, R, DIM, FAINT, FG};
 const TIMER_POLL: usize = 1; // 100 ms: mouse, hover, visibility
 const TIMER_ANIM: usize = 2; // ~60 fps while sliding in or out
 const WM_ICON_READY: u32 = WM_APP + 0x31; // the icon loader finished one
+const WM_CONFIG_CHANGED: u32 = WM_APP + 0x33; // the bar's look settings changed
 const POLL_MS: u32 = 100;
 
 const ICON: f32 = 30.0; // logical pixels
@@ -128,6 +129,11 @@ pub fn destroy() {
     }
 }
 
+/// The dock follows the bar's opacity, but stays at least 40% solid.
+fn dock_opacity(bar_opacity: u32) -> f32 {
+    bar_opacity.max(40) as f32 / 100.0
+}
+
 /// Create the dock, if it's enabled in the settings.
 pub fn create() {
     let config = Config::load();
@@ -164,7 +170,7 @@ fn create_inner(config: &Config) -> Result<()> {
         items: Vec::new(),
         signature: String::new(),
         mode: config.dock_mode,
-        opacity: config.bar_opacity.max(40) as f32 / 100.0,
+        opacity: dock_opacity(config.bar_opacity),
         accent: ui::accent(),
         dpi: 0,
         monitor: RECT::default(),
@@ -209,13 +215,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     window::dispatch(&DOCK, hwnd, msg, wp, lp, Dock::handle)
 }
 
-/// The process id that owns a window.
-fn window_pid(hwnd: HWND) -> u32 {
-    let mut pid = 0u32;
-    unsafe {
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+/// The bar's opacity or blur changed (from its right-click menu): the dock
+/// follows them.
+pub fn config_changed() {
+    let hwnd = DOCK.with(|d| d.try_borrow().ok().and_then(|d| d.as_ref().map(|d| d.hwnd)));
+    if let Some(hwnd) = hwnd {
+        unsafe {
+            let _ = PostMessageW(hwnd, WM_CONFIG_CHANGED, WPARAM(0), LPARAM(0));
+        }
     }
-    pid
 }
 
 impl Dock {
@@ -262,6 +270,15 @@ impl Dock {
             }
             WM_ICON_READY => {
                 self.icons_ready();
+                Some(LRESULT(0))
+            }
+            WM_CONFIG_CHANGED => {
+                // Unreadable file: keep the current look.
+                if let Some(c) = Config::load_checked() {
+                    self.opacity = dock_opacity(c.bar_opacity);
+                    backdrop::set_blur(self.hwnd, c.bar_blur);
+                    self.invalidate();
+                }
                 Some(LRESULT(0))
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
@@ -335,7 +352,7 @@ impl Dock {
                 continue;
             }
             let Some(&hwnd) = item.windows.first() else { continue };
-            if let Some(id) = apps::process_app_id(window_pid(hwnd)) {
+            if let Some(id) = apps::process_app_id(apps::window_pid(hwnd)) {
                 log::write(&format!("dock pin moved to the Store app id {id}"));
                 *pin = apps::pin_for_app_id(&id);
                 changed = true;
@@ -607,6 +624,9 @@ impl Dock {
         let Some(path) = &item.launch else { return };
         if item.pinned {
             self.pins.retain(|p| &p.path != path);
+        } else if path.to_lowercase().starts_with("shell:") {
+            // A Store app in the shared host: already its Apps-folder address.
+            self.pins.push(apps::pin_from_path(path));
         } else {
             // Pin the exe that starts the app, not a helper that only draws
             // its windows (Steam).
@@ -616,10 +636,10 @@ impl Dock {
             // with every update.
             let app_id = apps::package_family(exe)
                 .and_then(|_| item.windows.first())
-                .and_then(|h| apps::process_app_id(window_pid(*h)));
+                .and_then(|h| apps::process_app_id(apps::window_pid(*h)));
             self.pins.push(match app_id {
                 Some(id) => apps::pin_for_app_id(&id),
-                None => apps::pin_for_exe(exe),
+                None => apps::pin_from_path(exe),
             });
         }
         apps::save_pins(&self.pins);
@@ -738,7 +758,7 @@ impl Dock {
         // Packaged desktop apps (Photos) often have no icon in their exe, so the
         // shell gives a generic one; their Apps-folder entry has the real one.
         let packaged = match (&source, item.windows.first()) {
-            (Source::Path(p), Some(h)) if p.to_lowercase().contains("\\windowsapps\\") => apps::process_app_id(window_pid(*h)),
+            (Source::Path(p), Some(h)) if p.to_lowercase().contains("\\windowsapps\\") => apps::process_app_id(apps::window_pid(*h)),
             _ => None,
         };
         let source = packaged.map(|id| Source::Path(format!("shell:AppsFolder\\{id}"))).unwrap_or(source);

@@ -220,7 +220,8 @@ fn rebuild_bars(first: bool) {
     }
 }
 
-/// Tell every bar to reload the settings (they're changed from one bar).
+/// Tell every bar and the dock to reload the settings (they're changed from
+/// one bar).
 fn notify_config_changed() {
     BAR_HWNDS.with(|h| {
         for hwnd in h.borrow().iter() {
@@ -229,6 +230,7 @@ fn notify_config_changed() {
             }
         }
     });
+    dock::config_changed();
 }
 
 fn create_bar(monitor: Monitor) -> Result<Bar> {

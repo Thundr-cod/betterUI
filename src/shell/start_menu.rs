@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use windows::Win32::Foundation::{HMODULE, HWND, RECT};
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetAncestor, GetWindowRect, GetWindowThreadProcessId, SetWindowPos, GA_ROOT, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+    GetAncestor, GetWindowRect, SetWindowPos, GA_ROOT, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
     OBJID_WINDOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, WINEVENT_OUTOFCONTEXT,
 };
 
@@ -95,9 +95,7 @@ unsafe extern "system" fn on_event(_: HWINEVENTHOOK, event: u32, hwnd: HWND, obj
             if crate::system::apps::class_name(hwnd) != "Windows.UI.Core.CoreWindow" {
                 return false;
             }
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            procinfo::process_path(pid).map(|p| is_start_host(&p)).unwrap_or(false)
+            procinfo::process_path(crate::system::apps::window_pid(hwnd)).map(|p| is_start_host(&p)).unwrap_or(false)
         })
     });
     if !host {

@@ -13,14 +13,13 @@ use std::cell::RefCell;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
     WM_TIMER,
 };
 
 use super::popup::{self, Popup};
-use super::widgets::{self, Item, SliderStyle};
+use super::widgets::{self, Item, SliderStyle, Sliders};
 use crate::log;
 use crate::system::audio::{App, Audio, Device, Flow, Level};
 use crate::ui::render::{Color, Gfx, ICON_FONT, TEXT_FONT};
@@ -73,8 +72,7 @@ struct Flyout {
     apps: Vec<App>,
     accent: Color,
     hits: Vec<(R, Hit)>,
-    tracks: Vec<(Target, f32, f32)>, // slider target, track x, track width
-    dragging: Option<Target>,
+    sliders: Sliders<Target>,
 }
 
 thread_local! {
@@ -121,8 +119,7 @@ fn ensure_created(notify: HWND) -> Result<()> {
         apps: Vec::new(),
         accent: ui::accent(),
         hits: Vec::new(),
-        tracks: Vec::new(),
-        dragging: None,
+        sliders: Sliders::new(),
     };
     FLYOUT.with(|c| *c.borrow_mut() = Some(flyout));
     Ok(())
@@ -171,11 +168,7 @@ impl Flyout {
 
     fn hide(&mut self) {
         self.popup.hide();
-        if self.dragging.take().is_some() {
-            unsafe {
-                let _ = ReleaseCapture();
-            }
-        }
+        self.sliders.release();
     }
 
     /// Resize the window if the content height changed (devices or apps
@@ -197,7 +190,7 @@ impl Flyout {
                 if m == WM_ACTIVATE { None } else { Some(LRESULT(0)) }
             }
             WM_TIMER => {
-                if self.dragging.is_none() {
+                if !self.sliders.dragging() {
                     self.refresh();
                     self.fit_height();
                     self.popup.invalidate();
@@ -210,17 +203,11 @@ impl Flyout {
                 Some(LRESULT(0))
             }
             WM_MOUSEMOVE => {
-                if let Some(t) = self.dragging {
-                    self.drag_to(t, window::client_point(lp).0);
-                }
+                self.drag_to(window::client_point(lp).0);
                 Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
-                if self.dragging.take().is_some() {
-                    unsafe {
-                        let _ = ReleaseCapture();
-                    }
-                }
+                self.sliders.release();
                 Some(LRESULT(0))
             }
             WM_MOUSEWHEEL => {
@@ -289,17 +276,15 @@ impl Flyout {
                 self.changed();
             }
             Hit::Slider(t) => {
-                self.dragging = Some(t);
-                unsafe {
-                    SetCapture(self.popup.hwnd);
-                }
-                self.drag_to(t, x);
+                self.sliders.grab(self.popup.hwnd, t);
+                self.drag_to(x);
             }
         }
     }
 
-    fn drag_to(&mut self, t: Target, x: f32) {
-        if let Some(v) = widgets::track_value(&self.tracks, t, x) {
+    /// Move the slider being dragged (if any) to the mouse at `x`.
+    fn drag_to(&mut self, x: f32) {
+        if let Some((t, v)) = self.sliders.drag_value(x) {
             self.set_volume(t, v);
         }
     }
@@ -351,10 +336,8 @@ impl Flyout {
     // ---- Layout ------------------------------------------------------------
 
     fn measure_height(&mut self) -> i32 {
-        match self.layout() {
-            Ok((_, h)) => h.ceil() as i32,
-            Err(_) => (200.0 * self.scale()) as i32,
-        }
+        let layout = self.layout();
+        self.popup.height_of(layout)
     }
 
     /// Work out every shape, text and clickable area. Used both to measure
@@ -476,15 +459,12 @@ impl Flyout {
         hits.extend(tab_hits);
         hits.extend(device_hits);
         self.hits = hits;
-        self.tracks = tracks;
+        self.sliders.set_tracks(tracks);
         Ok((items, y))
     }
 
     fn paint(&mut self) -> Result<()> {
         let (items, _) = self.layout()?;
-        let Some(frame) = self.popup.begin() else { return Ok(()) };
-        let frame = frame?;
-        widgets::draw(&frame, &items);
-        self.popup.gfx.end(frame)
+        self.popup.paint_items(&items)
     }
 }

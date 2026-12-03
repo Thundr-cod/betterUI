@@ -39,12 +39,25 @@ pub struct DockItem {
 pub struct AppWindow {
     pub hwnd: HWND,
     pub exe: String,
+    /// For a Store app drawn by the shared host process (Calculator,
+    /// Settings, Microsoft Store): its AppUserModelID, the only thing that
+    /// says which app it is.
+    pub app_id: Option<String>,
 }
 
 const STORE_APP_HOST: &str = "applicationframehost.exe";
 
 pub fn is_store_host(exe: &str) -> bool {
     exe.ends_with(STORE_APP_HOST)
+}
+
+/// The process id that owns a window.
+pub fn window_pid(hwnd: HWND) -> u32 {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    pid
 }
 
 pub fn class_name(hwnd: HWND) -> String {
@@ -73,9 +86,7 @@ fn is_app_window(hwnd: HWND, own_pid: u32) -> bool {
         if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
             return false;
         }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == own_pid {
+        if window_pid(hwnd) == own_pid {
             return false;
         }
         let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
@@ -109,17 +120,37 @@ fn app_hwnds() -> Vec<HWND> {
     all
 }
 
+thread_local! {
+    /// Store-host window -> its app id, so the lookup runs once per window
+    /// (the dock lists windows every second).
+    static HOSTED_APP_IDS: std::cell::RefCell<std::collections::HashMap<isize, String>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// The app id of a Store-host window, remembered once found (the frame can
+/// open before its app is attached, so a miss is retried next time).
+fn hosted_app_id(hwnd: HWND, live: &[HWND]) -> Option<String> {
+    HOSTED_APP_IDS.with(|c| {
+        let mut c = c.borrow_mut();
+        if let Some(id) = c.get(&(hwnd.0 as isize)) {
+            return Some(id.clone());
+        }
+        let id = window_app_id(hwnd)?;
+        c.retain(|h, _| live.iter().any(|w| w.0 as isize == *h));
+        c.insert(hwnd.0 as isize, id.clone());
+        Some(id)
+    })
+}
+
 /// Taskbar-style windows with their exe, front-most first.
 pub fn app_windows() -> Vec<AppWindow> {
-    app_hwnds()
-        .into_iter()
-        .map(|hwnd| {
-            let mut pid = 0u32;
-            unsafe {
-                GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            }
-            let exe = procinfo::process_path(pid).unwrap_or_default().to_lowercase();
-            AppWindow { hwnd, exe }
+    let hwnds = app_hwnds();
+    hwnds
+        .iter()
+        .map(|&hwnd| {
+            let exe = procinfo::process_path(window_pid(hwnd)).unwrap_or_default().to_lowercase();
+            let app_id = if is_store_host(&exe) { hosted_app_id(hwnd, &hwnds) } else { None };
+            AppWindow { hwnd, exe, app_id }
         })
         .collect()
 }
@@ -205,16 +236,14 @@ fn shortcut_target(lnk: &str) -> (String, String) {
         let mut buf = [0u16; 1024];
         let mut fd = WIN32_FIND_DATAW::default();
         let target = if link.GetPath(&mut buf, &mut fd, 0).is_ok() {
-            let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-            String::from_utf16_lossy(&buf[..len]).to_lowercase()
+            super::wide_str(&buf).to_lowercase()
         } else {
             String::new()
         };
         if !target.is_empty() {
             let mut args = [0u16; 1024];
             let args = if link.GetArguments(&mut args).is_ok() {
-                let len = args.iter().position(|&c| c == 0).unwrap_or(args.len());
-                String::from_utf16_lossy(&args[..len])
+                super::wide_str(&args)
             } else {
                 String::new()
             };
@@ -315,11 +344,7 @@ fn core_window_app_id(frame: HWND) -> Option<String> {
     if core.is_invalid() {
         return None;
     }
-    let mut pid = 0u32;
-    unsafe {
-        GetWindowThreadProcessId(core, Some(&mut pid));
-    }
-    process_app_id(pid)
+    process_app_id(window_pid(core))
 }
 
 /// The AppUserModelID of a packaged app's process (None for ordinary apps).
@@ -336,8 +361,7 @@ pub fn process_app_id(pid: u32) -> Option<String> {
         if rc.0 != 0 {
             return None;
         }
-        let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..n])).filter(|s| !s.is_empty())
+        Some(super::wide_str(&buf)).filter(|s| !s.is_empty())
     }
 }
 
@@ -464,10 +488,7 @@ pub fn launcher_for(windows: &[HWND]) -> Option<String> {
     windows
         .iter()
         .filter_map(|&hwnd| {
-            let mut pid = 0u32;
-            unsafe {
-                GetWindowThreadProcessId(hwnd, Some(&mut pid));
-            }
+            let mut pid = window_pid(hwnd);
             let mut exe = procinfo::process_path(pid)?.to_lowercase();
             for _ in 0..8 {
                 let Some(&parent) = parents.get(&pid) else { break };
@@ -490,7 +511,8 @@ pub fn launcher_for(windows: &[HWND]) -> Option<String> {
         .min_by_key(|exe| exe.matches('\\').count())
 }
 
-fn pin_from_path(path: &str) -> Pin {
+/// A pin for an exe, a shortcut or a `shell:AppsFolder\…` address.
+pub fn pin_from_path(path: &str) -> Pin {
     let lower = path.to_lowercase();
     if lower.starts_with("shell:appsfolder\\") {
         let name = shell_display_name(path)
@@ -616,10 +638,6 @@ pub fn save_pins(pins: &[Pin]) {
     save_pin_paths(&paths);
 }
 
-pub fn pin_for_exe(exe: &str) -> Pin {
-    pin_from_path(exe)
-}
-
 /// Combine pins and open windows into dock items: pins first (in pin
 /// order), then running apps that aren't pinned (in first-seen order).
 pub fn dock_items(pins: &[Pin], windows: &[AppWindow]) -> Vec<DockItem> {
@@ -636,7 +654,7 @@ pub fn dock_items(pins: &[Pin], windows: &[AppWindow]) -> Vec<DockItem> {
     let shared = shared_folders();
     let pin_folders: Vec<Option<String>> = pins.iter().map(|p| app_folder(&p.exe, &shared)).collect();
     for w in windows {
-        // Store apps all share one host exe, so group them per window.
+        // Store apps in the shared host exe are told apart by app id (below).
         let key_exe = if is_store_host(&w.exe) { String::new() } else { w.exe.clone() };
         if !key_exe.is_empty() {
             if let Some(item) = items.iter_mut().find(|i| i.exe == key_exe) {
@@ -666,6 +684,20 @@ pub fn dock_items(pins: &[Pin], windows: &[AppWindow]) -> Vec<DockItem> {
                 continue;
             }
         }
+        // A Store app in the shared host: its pin is found by package, and
+        // its Apps-folder address launches (and pins) it.
+        let store_app = w.app_id.as_ref().filter(|_| key_exe.is_empty()).map(|id| format!("shell:AppsFolder\\{id}"));
+        if let Some(address) = &store_app {
+            let family = package_family(address);
+            if let Some(i) = pins.iter().position(|p| family.is_some() && p.family == family) {
+                items[i].windows.push(w.hwnd);
+                continue;
+            }
+            if let Some(item) = items.iter_mut().find(|i| !i.pinned && i.launch.as_ref() == Some(address)) {
+                item.windows.push(w.hwnd);
+                continue;
+            }
+        }
         let name = if key_exe.is_empty() {
             window_title(w.hwnd)
         } else {
@@ -673,7 +705,7 @@ pub fn dock_items(pins: &[Pin], windows: &[AppWindow]) -> Vec<DockItem> {
         };
         items.push(DockItem {
             name,
-            launch: if key_exe.is_empty() { None } else { Some(w.exe.clone()) },
+            launch: if key_exe.is_empty() { store_app } else { Some(w.exe.clone()) },
             exe: key_exe,
             windows: vec![w.hwnd],
             pinned: false,
@@ -697,9 +729,7 @@ pub fn fullscreen_on(m: &RECT) -> bool {
         if fg.is_invalid() {
             return false;
         }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        if pid == GetCurrentProcessId() {
+        if window_pid(fg) == GetCurrentProcessId() {
             return false;
         }
         if matches!(class_name(fg).as_str(), "Progman" | "WorkerW") {
@@ -728,9 +758,7 @@ pub fn own_flyout_in_front() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
     unsafe {
         let fg = GetForegroundWindow();
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(fg, Some(&mut pid));
-        pid == GetCurrentProcessId()
+        window_pid(fg) == GetCurrentProcessId()
             && matches!(
                 class_name(fg).as_str(),
                 "betterUI.AudioFlyout" | "betterUI.Panel" | "betterUI.TrayFlyout"
@@ -818,8 +846,8 @@ mod tests {
         let claude = HWND(7 as *mut _);
         let notepad = HWND(8 as *mut _);
         let windows = [
-            AppWindow { hwnd: claude, exe: "c:\\program files\\windowsapps\\claude_4.23118.1.0_x64__pzs8sxrjxfjjc\\app\\claude.exe".into() },
-            AppWindow { hwnd: notepad, exe: "c:\\program files\\windowsapps\\microsoft.windowsnotepad_11.2608.2.0_x64__8wekyb3d8bbwe\\notepad\\notepad.exe".into() },
+            AppWindow { hwnd: claude, exe: "c:\\program files\\windowsapps\\claude_4.23118.1.0_x64__pzs8sxrjxfjjc\\app\\claude.exe".into(), app_id: None },
+            AppWindow { hwnd: notepad, exe: "c:\\program files\\windowsapps\\microsoft.windowsnotepad_11.2608.2.0_x64__8wekyb3d8bbwe\\notepad\\notepad.exe".into(), app_id: None },
         ];
         let items = dock_items(&pins, &windows);
         // Pins come first, in pin order (dock::upgrade_store_pins relies on it),
@@ -830,6 +858,26 @@ mod tests {
         }
         assert_eq!(items[1].windows, vec![claude]);
         assert_eq!(items[2].windows, vec![notepad]);
+    }
+
+    #[test]
+    fn hosted_store_apps_land_on_their_pin_or_group_by_app() {
+        // Calculator and the Store draw their windows through
+        // ApplicationFrameHost; only the app id tells them apart.
+        let host = "c:\\windows\\system32\\applicationframehost.exe";
+        let calc_id = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
+        let store_id = "Microsoft.WindowsStore_8wekyb3d8bbwe!App";
+        let calc_pin = format!("shell:AppsFolder\\{calc_id}");
+        let pins = [Pin { path: calc_pin.clone(), name: "Calculator".into(), exe: String::new(), squirrel_app: None, family: package_family(&calc_pin) }];
+        let window = |h: usize, id: &str| AppWindow { hwnd: HWND(h as *mut _), exe: host.into(), app_id: Some(id.into()) };
+        let windows = [window(1, calc_id), window(2, store_id), window(3, store_id)];
+        let items = dock_items(&pins, &windows);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].windows, vec![HWND(1 as *mut _)]);
+        // Not pinned: one icon for both Store windows, launchable and so pinnable.
+        assert!(!items[1].pinned);
+        assert_eq!(items[1].launch.as_deref(), Some(format!("shell:AppsFolder\\{store_id}").as_str()));
+        assert_eq!(items[1].windows, vec![HWND(2 as *mut _), HWND(3 as *mut _)]);
     }
 
     #[test]
