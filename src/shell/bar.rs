@@ -33,6 +33,7 @@ use super::{dock, taskbar, tray};
 use crate::config::{Config, DockMode};
 use crate::flyouts::audio::{self as audio_flyout, WM_AUDIO_CHANGED};
 use crate::flyouts::panel::{self, Kind};
+use crate::flyouts::settings::{self as settings_flyout, From as SettingsFrom};
 use crate::flyouts::tray as tray_flyout;
 use crate::log;
 use crate::system::apps;
@@ -66,6 +67,7 @@ const STRIP_CHECK_SECS: u64 = 30;
 const MENU_QUIT: usize = 1;
 const MENU_BLUR: usize = 2;
 const MENU_AUTOSTART: usize = 3;
+const MENU_SETTINGS: usize = 4;
 const MENU_BAR_ALWAYS: usize = 21;
 const MENU_BAR_AUTOHIDE: usize = 22;
 const MENU_BAR_SMART: usize = 23;
@@ -143,13 +145,21 @@ struct Bar {
     polls: u64,
 }
 
-pub fn run() -> Result<()> {
+pub fn run(open_settings: bool) -> Result<()> {
     window::register_class(w!("betterUI.TopBar"), Some(wndproc))?;
     rebuild_bars(true);
     if Config::load().tray_enabled {
         tray::start(tray_flyout::changed);
     }
     dock::create();
+    if open_settings {
+        // Handled like a later `--settings`, once the main bar is up.
+        if let Some(first) = BAR_HWNDS.with(|h| h.borrow().first().copied()) {
+            unsafe {
+                let _ = PostMessageW(first, settings_flyout::show_message(), WPARAM(0), LPARAM(0));
+            }
+        }
+    }
 
     unsafe {
         let mut msg = MSG::default();
@@ -220,9 +230,9 @@ fn rebuild_bars(first: bool) {
     }
 }
 
-/// Tell every bar and the dock to reload the settings (they're changed from
-/// one bar).
-fn notify_config_changed() {
+/// Tell every bar, the dock and the settings flyout to reload the settings
+/// (changed from a right-click menu or the settings flyout).
+pub fn notify_config_changed() {
     BAR_HWNDS.with(|h| {
         for hwnd in h.borrow().iter() {
             unsafe {
@@ -231,6 +241,7 @@ fn notify_config_changed() {
         }
     });
     dock::config_changed();
+    settings_flyout::config_changed();
 }
 
 fn create_bar(monitor: Monitor) -> Result<Bar> {
@@ -429,6 +440,11 @@ impl Bar {
                 self.update_volume(true);
                 Some(LRESULT(0))
             }
+            // `betterui.exe --settings` (posted by another copy, or by `run`).
+            m if m == settings_flyout::show_message() => {
+                self.open_settings();
+                Some(LRESULT(0))
+            }
             m if m != 0 && m == self.taskbar_created => {
                 // Explorer restarted: it re-created the taskbar and forgot us.
                 if self.monitor.primary {
@@ -546,6 +562,11 @@ impl Bar {
         audio_flyout::hide();
         panel::hide();
         tray_flyout::toggle(self.anchor(self.tray_btn), self.config.bar_opacity);
+    }
+
+    /// Open the settings flyout under the bar's right end.
+    fn open_settings(&mut self) {
+        settings_flyout::open(self.anchor(R::default()), SettingsFrom::Bar);
     }
 
     // ---- Auto-hide ------------------------------------------------------------
@@ -674,6 +695,7 @@ impl Bar {
             menu.submenu("Bar visibility", sub);
         }
         menu.check(MENU_BLUR, "Blur behind bar", self.config.bar_blur);
+        menu.item(MENU_SETTINGS, "Settings…");
         menu.check(MENU_AUTOSTART, "Start with Windows", crate::autostart::is_enabled());
         menu.separator();
         menu.item(MENU_QUIT, "Quit betterUI (restores taskbar)");
@@ -691,6 +713,8 @@ impl Bar {
             // Every bar (including this one) picks it up from the settings.
             Config::update(|c| c.bar_mode = mode);
             notify_config_changed();
+        } else if cmd == MENU_SETTINGS {
+            self.open_settings();
         } else if cmd == MENU_AUTOSTART {
             crate::autostart::set_enabled(!crate::autostart::is_enabled());
         } else if cmd == MENU_BLUR {

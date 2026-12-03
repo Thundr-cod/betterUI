@@ -65,9 +65,20 @@ impl Popup {
     /// Open at size `w` x `h` under `anchor`, right-aligned to it and kept
     /// inside `work`.
     pub fn show(&mut self, anchor: &RECT, work: &RECT, w: i32, h: i32) {
+        let (x, y) = place(anchor, work, w, (6.0 * self.scale()).round() as i32);
+        self.show_at(x, y, w, h);
+    }
+
+    /// Open at size `w` x `h` above `anchor` (the dock), centred on it and
+    /// kept inside `work`.
+    pub fn show_above(&mut self, anchor: &RECT, work: &RECT, w: i32, h: i32) {
+        let (x, y) = place_above(anchor, work, w, h, (6.0 * self.scale()).round() as i32);
+        self.show_at(x, y, w, h);
+    }
+
+    fn show_at(&mut self, x: i32, y: i32, w: i32, h: i32) {
         self.width = w;
         self.height = h;
-        let (x, y) = place(anchor, work, w, (6.0 * self.scale()).round() as i32);
         // Something may have minimized it while closed; SW_SHOW would keep it so.
         window::unminimize(self.hwnd);
         unsafe {
@@ -154,6 +165,15 @@ pub fn wants_close(msg: u32, wp: WPARAM) -> bool {
 pub fn place(anchor: &RECT, work: &RECT, w: i32, gap: i32) -> (i32, i32) {
     let x = (anchor.right - w).clamp(work.left + gap, (work.right - w - gap).max(work.left));
     let y = work.top.max(anchor.bottom) + gap;
+    (x, y)
+}
+
+/// Top-left position for a `w` x `h` flyout above `anchor`, centred on it
+/// and kept inside the work area.
+pub fn place_above(anchor: &RECT, work: &RECT, w: i32, h: i32, gap: i32) -> (i32, i32) {
+    let centre = (anchor.left + anchor.right) / 2;
+    let x = (centre - w / 2).clamp(work.left + gap, (work.right - w - gap).max(work.left));
+    let y = (anchor.top - h - gap).max(work.top + gap);
     (x, y)
 }
 

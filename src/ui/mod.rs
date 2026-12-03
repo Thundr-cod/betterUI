@@ -2,6 +2,7 @@
 // helpers: rectangles, icon glyphs, theme colours.
 
 pub mod backdrop;
+pub mod controls;
 pub mod icon_loader;
 pub mod icons;
 pub mod render;

@@ -62,6 +62,7 @@ const MENU_MODE_SMART: usize = 11;
 const MENU_MODE_AUTOHIDE: usize = 12;
 const MENU_MODE_ALWAYS: usize = 13;
 const MENU_START_BUTTON: usize = 21;
+const MENU_SETTINGS: usize = 31;
 
 thread_local! {
     static DOCK: RefCell<Option<Dock>> = const { RefCell::new(None) };
@@ -115,8 +116,9 @@ struct Dock {
     running_order: Vec<String>,
 }
 
-/// Remove the dock right away when betterUI quits, instead of leaving it on
-/// screen while the taskbar restore settles (about 3 s).
+/// Remove the dock: turned off in the settings flyout, or betterUI quits
+/// (right away, instead of leaving it on
+/// screen while the taskbar restore settles, about 3 s).
 pub fn destroy() {
     // Taken out first: DestroyWindow sends it messages, which must not find it borrowed.
     if let Some(dock) = DOCK.with(|d| d.borrow_mut().take()) {
@@ -134,7 +136,8 @@ fn dock_opacity(bar_opacity: u32) -> f32 {
 /// Create the dock, if it's enabled in the settings.
 pub fn create() {
     let config = Config::load();
-    if !config.dock_enabled {
+    let exists = DOCK.with(|d| d.try_borrow().map(|d| d.is_some()).unwrap_or(true));
+    if !config.dock_enabled || exists {
         return;
     }
     if let Err(e) = create_inner(&config) {
@@ -211,8 +214,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     window::dispatch(&DOCK, hwnd, msg, wp, lp, Dock::handle)
 }
 
-/// The bar's opacity or blur changed (from its right-click menu): the dock
-/// follows them.
+/// Settings changed (a right-click menu or the settings flyout): the dock
+/// reloads them.
 pub fn config_changed() {
     let hwnd = DOCK.with(|d| d.try_borrow().ok().and_then(|d| d.as_ref().map(|d| d.hwnd)));
     if let Some(hwnd) = hwnd {
@@ -269,10 +272,15 @@ impl Dock {
                 Some(LRESULT(0))
             }
             WM_CONFIG_CHANGED => {
-                // Unreadable file: keep the current look.
+                // Unreadable file: keep the current settings.
                 if let Some(c) = Config::load_checked() {
                     self.opacity = dock_opacity(c.bar_opacity);
                     backdrop::set_blur(self.hwnd, c.bar_blur);
+                    // The poll timer slides the dock to match a new mode.
+                    self.mode = c.dock_mode;
+                    if c.dock_start != self.start_button {
+                        self.show_start_button(c.dock_start);
+                    }
                     self.invalidate();
                 }
                 Some(LRESULT(0))
@@ -568,6 +576,8 @@ impl Dock {
         menu.check(MENU_MODE_ALWAYS, "Always show dock", self.mode == DockMode::Always);
         menu.separator();
         menu.check(MENU_START_BUTTON, "Show Start button", self.start_button);
+        menu.separator();
+        menu.item(MENU_SETTINGS, "Settings…");
 
         match menu.track(self.hwnd) {
             MENU_NEW => {
@@ -587,14 +597,13 @@ impl Dock {
                     }
                 }
             }
+            MENU_SETTINGS => self.open_settings(),
             MENU_START_BUTTON => {
                 self.start_button = !self.start_button;
                 let on = self.start_button;
                 Config::update(|c| c.dock_start = on);
-                if !on {
-                    self.start_slot = None;
-                }
-                self.reposition();
+                crate::flyouts::settings::config_changed();
+                self.show_start_button(on);
             }
             id @ (MENU_MODE_SMART | MENU_MODE_AUTOHIDE | MENU_MODE_ALWAYS) => {
                 let mode = match id {
@@ -604,9 +613,29 @@ impl Dock {
                 };
                 self.mode = mode;
                 Config::update(|c| c.dock_mode = mode);
+                crate::flyouts::settings::config_changed();
             }
             _ => {}
         }
+    }
+
+    /// Open the settings flyout above the dock, centred where it was clicked.
+    fn open_settings(&mut self) {
+        let mut pt = windows::Win32::Foundation::POINT::default();
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        }
+        let top = self.shown_rect().top;
+        let anchor = RECT { left: pt.x, top, right: pt.x, bottom: top };
+        crate::flyouts::settings::open(anchor, crate::flyouts::settings::From::Dock);
+    }
+
+    fn show_start_button(&mut self, on: bool) {
+        self.start_button = on;
+        if !on {
+            self.start_slot = None;
+        }
+        self.reposition();
     }
 
     fn toggle_pin(&mut self, item: &DockItem) {
