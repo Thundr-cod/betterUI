@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "betterui"
-version = "0.1.1"
+version = "0.1.101"
 dependencies = [
  "windows",
  "windows-core",
