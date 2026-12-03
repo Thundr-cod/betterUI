@@ -21,8 +21,9 @@ about 0.2–0.3% of one core and committed memory from about 73 MB to 13 MB.
 ## Roadmap
 
 Each minor version finishes one area, and every feature on the way gets its
-own release (`v0.1.2`, `v0.1.3`, … toward `v0.2.0`; `v0.2.1`, … toward
-`v0.3.0`). Each `.0` release ships only after the [acceptance test](docs/UAT.md)
+own release (`v0.2.1`, `v0.2.2`, … toward `v0.3.0`). Toward `v0.2.0` they are
+`v0.1.200`, `v0.1.300`, … because `v0.1.101` was a docs release (see the
+numbering rules under [Versions](#versions)). Each `.0` release ships only after the [acceptance test](docs/UAT.md)
 passes: the whole checklist plus a new section for the area just finished.
 Every piece is weighed on betterUI's own CPU and memory, its impact on the PC
 it runs on, and security.
@@ -48,13 +49,13 @@ come after `v1.0.0`.
 
 | Release | Feature | Performance | Security |
 | --- | --- | --- | --- |
-| v0.1.2 | **Settings window**, drawn in software like the rest of betterUI. Opens from *Settings…* on the bar's and the dock's right-click menus, or with `betterui.exe --settings` (which tells the copy already running to open it). Pages: *Bar* (opacity, blur, visibility), *Dock* (show the dock, visibility, Start button), *Tray* (on or off), *General* (Start with Windows, open the log folder, version). Like Windows 11 Settings, every change applies at once, with no Save button; the right-click menu items stay. Its switches, sliders, lists and scrolling are reused by the Start menu in v0.3. | The window exists only while it's open; closing it destroys it, so betterUI is back to ~13 MB. Software drawing costs about 4 ms per frame at 1000×700, only while scrolling. | Settings are saved only through the existing `config.ini` save (temp file, then rename), with values clamped as when the file is read. `--settings` sends the running copy a message that carries no data. |
-| v0.1.3 | **GPU drawing for the settings window, only if needed.** First measure CPU per frame while scrolling, software against GPU. Ships only if software is noticeably slow; falls back to software if the GPU can't be used (Remote Desktop, a driver reset). The bar, dock and flyouts stay software. | About 60 MB and 13 threads more while the window is open. Check that memory goes back down after closing: graphics driver files may stay loaded once used. | Nothing new. |
-| v0.1.4 | **Separate size settings**: dock icon size and bar height, on the window's *Dock* and *Bar* pages and as `dock_icon_size` and `bar_height` in `config.ini`. The default still follows the display scale. | Dock icons are rebuilt once when the size changes; nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
-| **v0.2.0** | **UAT, then release.** The full checklist, a new *Settings window* section (every option works from the window, changes reach every monitor's bar, `--settings` with and without betterUI running, sizes at 100% and 150% scaling), and the open checks S-08 and D-20. Fixes ship as `v0.1.x01` releases and are re-tested. | Idle CPU and memory compared with v0.1.1. | No network connections; no personal paths in the log. |
+| v0.1.200 | **Settings window**, drawn in software like the rest of betterUI. Opens from *Settings…* on the bar's and the dock's right-click menus, or with `betterui.exe --settings` (which tells the copy already running to open it). Pages: *Bar* (opacity, blur, visibility), *Dock* (show the dock, visibility, Start button), *Tray* (on or off), *General* (Start with Windows, open the log folder, version). Like Windows 11 Settings, every change applies at once, with no Save button; the right-click menu items stay. Its switches, sliders, lists and scrolling are reused by the Start menu in v0.3. | The window exists only while it's open; closing it destroys it, so betterUI is back to ~13 MB. Software drawing costs about 4 ms per frame at 1000×700, only while scrolling. | Settings are saved only through the existing `config.ini` save (temp file, then rename), with values clamped as when the file is read. `--settings` sends the running copy a message that carries no data. |
+| v0.1.300 | **GPU drawing for the settings window, only if needed.** First measure CPU per frame while scrolling, software against GPU. Ships only if software is noticeably slow; falls back to software if the GPU can't be used (Remote Desktop, a driver reset). The bar, dock and flyouts stay software. | About 60 MB and 13 threads more while the window is open. Check that memory goes back down after closing: graphics driver files may stay loaded once used. | Nothing new. |
+| v0.1.400 | **Separate size settings**: dock icon size and bar height, on the window's *Dock* and *Bar* pages and as `dock_icon_size` and `bar_height` in `config.ini`. The default still follows the display scale. | Dock icons are rebuilt once when the size changes; nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
+| **v0.2.0** | **UAT, then release.** The full checklist, a new *Settings window* section (every option works from the window, changes reach every monitor's bar, `--settings` with and without betterUI running, sizes at 100% and 150% scaling), and the open checks S-08 and D-20. Fixes ship as fix releases (e.g. `v0.1.401`) and are re-tested. | Idle CPU and memory compared with v0.1.1. | No network connections; no personal paths in the log. |
 
 The settings window comes before GPU drawing so there is a real window to
-measure: if software drawing scrolls smoothly, v0.1.3 is skipped and betterUI
+measure: if software drawing scrolls smoothly, v0.1.300 is skipped and betterUI
 never pays the extra memory.
 
 ## Getting it
@@ -87,6 +88,7 @@ Numbering rules (the last number must always count up):
 | v0.0.5 | System tray dropdown (MVP feature-complete) |
 | v0.1.0 | MVP: tested on a real PC (UAT), plus the pre-MVP audit fixes |
 | v0.1.1 | Less CPU and memory: draws in software instead of on the GPU (about 60 MB less, no graphics driver threads), fewer taskbar/volume/network checks, efficiency mode; bar and dock slides keep pace with the screen refresh |
+| v0.1.101 | Docs: roadmap to v1.0 and the plan for v0.2.0 in this README; UAT checks S-08 and D-20 |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release.
 
