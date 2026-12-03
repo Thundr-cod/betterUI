@@ -1,6 +1,6 @@
 # betterUI user acceptance tests
 
-Build under test: `betterui.exe` v0.0.917 (sign-off target: v0.1.0 MVP).
+Build under test: `betterui.exe` v0.0.918 (sign-off target: v0.1.0 MVP).
 Every expected result below was checked against the source code at commit `8a20ded`.
 
 Mark each row **P** (pass), **F** (fail, note what happened) or **N/A** (hardware not present).
@@ -26,7 +26,7 @@ Files live in `%APPDATA%\betterUI\`: `config.ini`, `dock_pins.txt`, `log.txt`, `
 | S-04 | Right-click the bar → *Quit betterUI (restores taskbar)*. | Dock and bars disappear. Windows taskbar comes back within about 3 s, with your original auto-hide setting. `taskbar_state.txt` is gone. | |
 | S-05 | Open the Start menu, then quit from the bar's menu while Start is still open (or right after). | Taskbar still comes back and stays visible after Start closes. | |
 | S-06 | Quit, then immediately start betterUI again. | betterUI starts normally and hides the taskbar again. | |
-| S-07 | First run only (no `%APPDATA%\betterUI\`). | Folder is created with `config.ini` defaults on first settings change, `dock_pins.txt` filled from your Windows taskbar pins, `log.txt` with a `betterUI 0.0.917 starting` line. | |
+| S-07 | First run only (no `%APPDATA%\betterUI\`). | Folder is created with `config.ini` defaults on first settings change, `dock_pins.txt` filled from your Windows taskbar pins, `log.txt` with a `betterUI 0.0.918 starting` line. | |
 
 ## 2. Recovery (taskbar must never stay lost)
 
@@ -96,7 +96,7 @@ Files live in `%APPDATA%\betterUI\`: `config.ini`, `dock_pins.txt`, `log.txt`, `
 | AU-06 | Same for an input device and the mic mute icon. | Default mic changes; mic mutes/unmutes. | |
 | AU-07 | Mouse wheel over a slider or its icon. | 2% per notch. | |
 | AU-08 | With two output devices (e.g. headset Game + Chat), move the master slider. | Default device goes to the value; the other changes by the same ratio. | |
-| AU-09 | Mixer tab with nothing playing. | *Master* slider and "No apps are using audio". | |
+| AU-09 | Mixer tab with nothing playing. | *Master* slider, then a row for every app that has an audio session, idle ones too (as in the Windows volume mixer), with *System sounds* last. "No apps are using audio" only shows when no app has one. | |
 | AU-10 | Play audio in 2+ apps (browser, Spotify, Discord). | One row per app (alphabetical, *System sounds* last), with its own slider and mute icon that only affect that app. An app using several devices is one row. | |
 | AU-11 | Change volume in Windows while the flyout is open. | Flyout catches up within ~1 s. | |
 | AU-12 | Plug in / unplug a headset while open. | Device list grows/shrinks and the flyout resizes. | |

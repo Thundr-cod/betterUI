@@ -169,26 +169,35 @@ impl Audio {
     }
 
     /// Set the master volume: the default device goes to `v`, and other
-    /// output devices change by the same ratio, so their balance against it
-    /// (e.g. game vs. chat) is kept.
+    /// output devices keep their level relative to it (e.g. game vs. chat).
+    /// That ratio is remembered per device, so it survives the default
+    /// device passing through 0 and other devices being held at 100%.
     pub fn set_volume(&self, flow: Flow, v: f32) {
-        let endpoints = self.master_endpoints(flow);
-        let Some(main) = endpoints.first() else { return };
         let v = v.clamp(0.0, 1.0);
-        unsafe {
-            let old = main.GetMasterVolumeLevelScalar().unwrap_or(v);
-            for (i, ep) in endpoints.iter().enumerate() {
-                let target = if i == 0 || old < 0.01 {
-                    v
-                } else {
-                    (ep.GetMasterVolumeLevelScalar().unwrap_or(old) * v / old).clamp(0.0, 1.0)
-                };
-                let _ = ep.SetMasterVolumeLevelScalar(target, std::ptr::null());
-                // Dragging the slider up un-mutes, like the Windows flyout.
-                if target > 0.0 && ep.GetMute().map(|m| m.as_bool()).unwrap_or(false) {
-                    let _ = ep.SetMute(false, std::ptr::null());
-                }
+        if flow == Flow::Input {
+            for ep in self.master_endpoints(flow) {
+                set_level(&ep, v);
             }
+            return;
+        }
+        let devices = self.output_devices();
+        let Some(main) = devices.first().and_then(|d| unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() })
+        else {
+            return;
+        };
+        let old = unsafe { main.GetMasterVolumeLevelScalar().unwrap_or(v) };
+        set_level(&main, v);
+        let Ok(mut guard) = RATIOS.lock() else { return };
+        let ratios = guard.get_or_insert_with(std::collections::HashMap::new);
+        for dev in devices.iter().skip(1) {
+            let Ok(ep) = (unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }) else { continue };
+            let Ok(id) = (unsafe { dev.GetId().map(|p| take_pwstr(p)) }) else { continue };
+            let current = unsafe { ep.GetMasterVolumeLevelScalar().unwrap_or(old) };
+            let ratio = follow_ratio(current, old, ratios.get(&id).copied());
+            if let Some(r) = ratio {
+                ratios.insert(id, r);
+            }
+            set_level(&ep, ratio.map(|r| r * v).unwrap_or(v));
         }
     }
 
@@ -295,4 +304,75 @@ impl Audio {
 }
 
 pub const SYSTEM_SOUNDS: &str = "System sounds";
+
+/// Each non-default output device's level relative to the default one, by
+/// device id. Shared by everything in betterUI that moves the master volume.
+static RATIOS: std::sync::Mutex<Option<std::collections::HashMap<String, f32>>> = std::sync::Mutex::new(None);
+
+/// Set a device's volume; raising it above 0 un-mutes, like the Windows flyout.
+fn set_level(ep: &IAudioEndpointVolume, v: f32) {
+    let v = v.clamp(0.0, 1.0);
+    unsafe {
+        let _ = ep.SetMasterVolumeLevelScalar(v, std::ptr::null());
+        if v > 0.0 && ep.GetMute().map(|m| m.as_bool()).unwrap_or(false) {
+            let _ = ep.SetMute(false, std::ptr::null());
+        }
+    }
+}
+
+/// A device's level relative to the default device, given its `current`
+/// level, the default device's level before this change (`old_main`), and
+/// the ratio remembered from earlier (if any). The remembered ratio is kept
+/// while the device still sits where that ratio put it (including held at
+/// 100%, or anywhere while the default device is at 0). If the device was
+/// changed elsewhere, the ratio is measured again. None: unknown (the
+/// default device is at 0 and nothing was remembered).
+fn follow_ratio(current: f32, old_main: f32, remembered: Option<f32>) -> Option<f32> {
+    const TOLERANCE: f32 = 0.01;
+    if old_main < TOLERANCE {
+        return remembered;
+    }
+    if let Some(r) = remembered {
+        if (current - (r * old_main).min(1.0)).abs() <= TOLERANCE {
+            return Some(r);
+        }
+    }
+    Some(current / old_main)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::follow_ratio;
+
+    /// Moves the master from `from` to each step, the way set_volume does,
+    /// and returns the other device's level at the end.
+    fn drag(other: f32, from: f32, steps: &[f32]) -> f32 {
+        let (mut main, mut other, mut ratio) = (from, other, None);
+        for &v in steps {
+            ratio = follow_ratio(other, main, ratio);
+            other = ratio.map(|r| (r * v).min(1.0)).unwrap_or(v);
+            main = v;
+        }
+        other
+    }
+
+    #[test]
+    fn balance_survives_the_master_passing_through_zero() {
+        // Chat at 88% while the default (game) is at 32%.
+        let chat = drag(0.88, 0.32, &[0.16, 0.0, 0.10, 0.32]);
+        assert!((chat - 0.88).abs() < 0.001, "chat ended at {chat}");
+    }
+
+    #[test]
+    fn balance_survives_being_held_at_full_volume() {
+        let chat = drag(0.88, 0.32, &[0.41, 0.50, 0.32]);
+        assert!((chat - 0.88).abs() < 0.001, "chat ended at {chat}");
+    }
+
+    #[test]
+    fn a_level_changed_elsewhere_is_measured_again() {
+        assert_eq!(follow_ratio(0.60, 0.30, Some(3.0)), Some(2.0));
+        assert_eq!(follow_ratio(0.60, 0.0, None), None);
+    }
+}
 
