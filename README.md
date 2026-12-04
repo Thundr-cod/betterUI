@@ -47,7 +47,7 @@ Windows Smart App Control may block it (see the
 - **Bar visibility:** always show (keeps its strip at the top), auto-hide
   (appears when the mouse touches the top edge), or hide when a window covers
   it. In Settings (*Bar*) or the bar's right-click menu.
-- **Look:** bar opacity (20–100%) and blur behind the bar, in Settings (*Bar*)
+- **Look:** bar opacity and blur behind the bar, in Settings (*Bar*)
   or the bar's right-click menu. Flyouts and the dock follow the bar's opacity.
 - **Dock:** click an app to open or focus it (click again to minimize),
   middle-click for a new window, right-click to pin/unpin, close, or change
@@ -69,16 +69,11 @@ Windows Smart App Control may block it (see the
 - **Logs:** `%APPDATA%\betterUI\log.txt`, or *Open folder* in Settings
   (*General*).
 
-Don't run betterUI at the same time as Seelen UI. Both replace the taskbar and
-will fight over the screen edge.
-
 ## Known issues
 
 - **Smart App Control blocks betterUI**, because the exe isn't signed yet.
 - **Start opens right against the dock**, because Windows places it where its
   own hidden taskbar would be. betterUI's own Start menu will fix this.
-- **Some tray icons are missing**, from apps running with higher rights (for
-  example NVIDIA's). They are still in the Windows tray after you quit betterUI.
 
 ## Coming next
 
