@@ -32,20 +32,32 @@ Windows Smart App Control may block it (see the
 
 ## Using it
 
+- **Settings:** right-click the bar or the dock → *Settings…* (or run
+  `betterui.exe --settings`). Tabs for the bar, the dock, the tray and general
+  options; every change applies at once. Settings are saved in
+  `%APPDATA%\betterUI\config.ini`.
 - **Multiple monitors:** every monitor gets its own bar. Flyouts open on the
   monitor you clicked. The dock stays on the main monitor.
 - **Quit:** right-click the bar → *Quit betterUI*. The Windows taskbar comes back.
-- **Start with Windows:** right-click the bar → *Start with Windows*. betterUI
-  then starts the moment you sign in, through a task named *betterUI* in Task
-  Scheduler (no admin rights needed). Windows delays apps in Task Manager's
-  Startup apps list by several seconds, which let the Windows taskbar show
-  first and let tray apps register with it instead of betterUI.
-  From a terminal: `betterui.exe --start-with-windows=on` (or `off`).
-- **Bar visibility:** right-click the bar → *Bar visibility*: always show (keeps
-  its strip at the top), auto-hide (appears when the mouse touches the top edge),
-  or hide when a window covers it. Also `bar_mode` in `config.ini`.
-- **Look:** right-click the bar → *Bar opacity* (20–100%) and *Blur behind bar*.
-  Settings are saved in `%APPDATA%\betterUI\config.ini`.
+- **Start with Windows:** turn it on in Settings (*General*) or from the bar's
+  right-click menu. betterUI then starts the moment you sign in, before the
+  Windows taskbar can show, through a task named *betterUI* in Task Scheduler
+  (no admin rights needed). From a terminal:
+  `betterui.exe --start-with-windows=on` (or `off`).
+- **Bar visibility:** always show (keeps its strip at the top), auto-hide
+  (appears when the mouse touches the top edge), or hide when a window covers
+  it. In Settings (*Bar*) or the bar's right-click menu.
+- **Look:** bar opacity (20–100%) and blur behind the bar, in Settings (*Bar*)
+  or the bar's right-click menu. Flyouts and the dock follow the bar's opacity.
+- **Dock:** click an app to open or focus it (click again to minimize),
+  middle-click for a new window, right-click to pin/unpin, close, or change
+  when the dock hides. It starts with your taskbar pins; the list lives in
+  `%APPDATA%\betterUI\dock_pins.txt`.
+- **Start button:** the button at the left end of the dock opens Start;
+  right-click it for the Win+X menu. Hide it in Settings (*Dock*).
+- **System tray:** the arrow button on the bar opens your tray icons. Click
+  an icon to open its app, right-click for its menu, hover to see its
+  tooltip. Turn it off in Settings (*Tray*).
 - **If the taskbar is ever stuck hidden** (for example betterUI was killed from
   Task Manager), run this in a terminal from the folder with the exe:
 
@@ -54,17 +66,8 @@ Windows Smart App Control may block it (see the
   ```
 
   This restores your original taskbar settings, including auto-hide.
-- **Dock:** click an app to open or focus it (click again to minimize),
-  middle-click for a new window, right-click to pin/unpin, close, or change
-  when the dock hides. It starts with your taskbar pins; the list lives in
-  `%APPDATA%\betterUI\dock_pins.txt`.
-- **Start button:** the button at the left end of the dock opens Start;
-  right-click it for the Win+X menu. Right-click the dock → *Show Start
-  button* to hide it.
-- **System tray:** the arrow button on the bar opens your tray icons. Click
-  an icon to open its app, right-click for its menu, hover to see its
-  tooltip. Can be turned off with `tray_enabled = false` in `config.ini`.
-- Logs: `%APPDATA%\betterUI\log.txt`
+- **Logs:** `%APPDATA%\betterUI\log.txt`, or *Open folder* in Settings
+  (*General*).
 
 Don't run betterUI at the same time as Seelen UI. Both replace the taskbar and
 will fight over the screen edge.
@@ -83,7 +86,7 @@ will fight over the screen edge.
 - **v0.3:** betterUI's own Start menu
 - **v0.4:** dark right-click menus and tidier flyouts
 - **v0.5:** dock opacity and drag to rearrange dock icons
-- **v0.6:** a Start button on the top bar
+- **v0.6:** a Start button on the top bar, and auto-hidden bar and dock that show over maximized windows
 - **v0.7:** smoother animations
 - **v0.8:** themes and glass styles
 - **v1.0:** the signed public release
