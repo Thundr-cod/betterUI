@@ -1,4 +1,4 @@
-# Renders assets/betterui.ico from the same 96-unit geometry as
+# Renders assets/betterui.ico (and assets/social-preview.png) from the same 96-unit geometry as
 # assets/betterui.svg. Sizes up to 32 px snap every edge to whole pixels so
 # the strokes stay sharp in the tray and in Explorer's small views.
 #
@@ -88,3 +88,27 @@ $w.Flush()
 $dest = Join-Path (Get-Location) "assets\betterui.ico"
 [System.IO.File]::WriteAllBytes($dest, $out.ToArray())
 Write-Output "wrote $dest ($($out.Length) bytes, sizes $($sizes -join ', '))"
+
+# GitHub social preview (shown when the repo link is shared): 1280x640, the
+# size GitHub asks for, with everything well inside its edges so crops on
+# other sites don't cut it. Upload it under the repo's Settings > General >
+# Social preview; GitHub doesn't read it from the repo.
+$W = 1280; $H = 640
+$card = New-Object System.Drawing.Bitmap $W, $H
+$g = [System.Drawing.Graphics]::FromImage($card)
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+$g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.Clear([System.Drawing.Color]::FromArgb(255, 0x16, 0x17, 0x1c))
+$ms = New-Object System.IO.MemoryStream (, (Render-Icon 220))
+$mark = [System.Drawing.Image]::FromStream($ms)
+$g.DrawImage($mark, 152, 210, 220, 220)
+$title = New-Object System.Drawing.Font "Segoe UI Variable Display", 96, ([System.Drawing.FontStyle]::Bold), ([System.Drawing.GraphicsUnit]::Pixel)
+$tag = New-Object System.Drawing.Font "Segoe UI Variable Text", 36, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
+$g.DrawString("betterUI", $title, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::White)), 422, 222)
+$g.DrawString("A faster, lighter taskbar for your computer", $tag, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 0xc7, 0xc9, 0xfb))), 428, 352)
+$g.Dispose()
+$dest = Join-Path (Get-Location) "assets\social-preview.png"
+$card.Save($dest, [System.Drawing.Imaging.ImageFormat]::Png)
+$card.Dispose(); $mark.Dispose()
+Write-Output "wrote $dest"

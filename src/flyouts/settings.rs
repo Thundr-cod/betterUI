@@ -636,7 +636,9 @@ impl Flyout {
 
         let version = format!("betterUI {}  \u{00B7}  GPL-3.0", env!("CARGO_PKG_VERSION"));
         let t = self.popup.gfx.text(&version, &self.fonts.small, 28.0 * s)?;
-        b.items.push(Item::Text(t, b.x + 12.0 * s, b.y + 2.0 * s, DIM));
+        let logo = (18.0 * s).round();
+        controls::logo(b.items, b.x + 12.0 * s, b.y + 2.0 * s + (28.0 * s - logo) / 2.0, logo);
+        b.items.push(Item::Text(t, b.x + 12.0 * s + logo + 8.0 * s, b.y + 2.0 * s, DIM));
         b.y += 32.0 * s;
         Ok(())
     }

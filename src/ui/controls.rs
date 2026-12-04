@@ -31,6 +31,21 @@ pub fn draw(frame: &Frame, items: &[Item]) {
     }
 }
 
+/// The betterUI logo, `size` pixels square, top-left at (`x`, `y`): the same
+/// shapes and colours as assets/betterui.svg (a 96-unit grid). The U is the
+/// bottom of a thick rounded outline, clipped below the gap under the bar.
+pub fn logo(items: &mut Vec<Item>, x: f32, y: f32, size: f32) {
+    const U: Color = Color(0x63 as f32 / 255.0, 0x66 as f32 / 255.0, 0xf1 as f32 / 255.0, 1.0);
+    const BAR: Color = Color(0xc7 as f32 / 255.0, 0xc9 as f32 / 255.0, 0xfb as f32 / 255.0, 1.0);
+    let k = size / 96.0;
+    let p = |v: f32| v * k;
+    items.push(Item::Clip(R::new(x, y + p(26.0), size, p(70.0))));
+    // Its top edge sits above the clip, so only the sides and bottom show.
+    items.push(Item::Outline(R::new(x + p(12.0), y - p(40.0), p(72.0), p(130.0)), p(31.0), p(15.5), U));
+    items.push(Item::Unclip);
+    items.push(Item::Rect(R::new(x + p(12.0), y + p(6.0), p(72.0), p(12.0)), p(6.0), BAR));
+}
+
 /// Colours for a control: the accent for "on", and whether it can be used.
 #[derive(Clone, Copy)]
 pub struct Look {

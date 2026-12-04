@@ -20,7 +20,7 @@ use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos, IsIconic,
-    LoadCursorW, PostMessageW, RegisterClassW, SetForegroundWindow, ShowWindow, TrackPopupMenu, HMENU, IDC_ARROW,
+    LoadCursorW, LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, ShowWindow, TrackPopupMenu, HMENU, IDC_ARROW,
     MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_ERASEBKGND, WM_SIZE, WNDCLASSW, WNDPROC, WS_POPUP,
 };
@@ -60,9 +60,14 @@ const MONITORINFOF_PRIMARY: u32 = 1;
 
 pub fn register_class(class: PCWSTR, wndproc: WNDPROC) -> Result<()> {
     unsafe {
+        let hinstance: HINSTANCE = GetModuleHandleW(None)?.into();
         let wc = WNDCLASSW {
             lpfnWndProc: wndproc,
-            hInstance: GetModuleHandleW(None)?.into(),
+            hInstance: hinstance,
+            // betterUI's own icon (resource 1, embedded by build.rs), so its
+            // windows show it wherever Windows lists them (Task Manager,
+            // Alt+Tab if one ever appears there). None if it can't load.
+            hIcon: LoadIconW(hinstance, PCWSTR(1 as _)).unwrap_or_default(),
             lpszClassName: class,
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()

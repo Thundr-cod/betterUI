@@ -1,4 +1,10 @@
-# betterUI
+<p align="center">
+  <img src="assets/betterui.svg" alt="betterUI logo: a U-shaped screen with a bar floating above it" width="112" height="112">
+</p>
+
+<h1 align="center">betterUI</h1>
+
+<p align="center">A faster, lighter taskbar for your computer.</p>
 
 A lightweight, native desktop shell for Windows 11: a top bar and a dock that
 replace the Windows taskbar. Written in Rust against the Win32 API directly,
