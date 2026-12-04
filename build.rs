@@ -8,7 +8,7 @@ fn main() {
         return;
     }
 
-    // The app icon, made by tools/make-icon.ps1 from assets/betterui.svg.
+    // The app icon, rendered from assets/betterui.svg.
     // Naming files limits reruns to these, so Cargo.toml (the version) is
     // listed too.
     println!("cargo:rerun-if-changed=assets/betterui.ico");
