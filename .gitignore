@@ -2,4 +2,5 @@
 build.log
 /docs/*
 !/docs/UAT.md
+!/docs/CLAUDE.md
 /tools/make-icon.ps1
