@@ -8,7 +8,15 @@ fn main() {
         return;
     }
 
+    // The app icon, rendered from assets/betterui.svg.
+    // Naming files limits reruns to these, so Cargo.toml (the version) is
+    // listed too.
+    println!("cargo:rerun-if-changed=assets/betterui.ico");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=build.rs");
+
     let mut res = winresource::WindowsResource::new();
+    res.set_icon("assets/betterui.ico");
     res.set("ProductName", "betterUI");
     res.set("FileDescription", "betterUI");
     res.set("CompanyName", "Thundr-cod");

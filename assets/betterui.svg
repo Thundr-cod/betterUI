@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" width="96" height="96">
+  <!-- betterUI app icon ("screen and bar"): the U is a screen, the pill above
+       it is betterUI's bar. No background. Drawn on a 96-unit grid; the .ico
+       is rendered from the same numbers. -->
+  <path d="M12 26V59a31 31 0 0 0 31 31h10A31 31 0 0 0 84 59V26H68.5V59.25a15.75 15.75 0 0 1-15.75 15.75h-9.5A15.75 15.75 0 0 1 27.5 59.25V26z" fill="#6366f1"/>
+  <rect x="12" y="6" width="72" height="12" rx="6" fill="#c7c9fb"/>
+</svg>

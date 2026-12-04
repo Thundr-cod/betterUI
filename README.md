@@ -1,4 +1,10 @@
-# betterUI
+<p align="center">
+  <img src="assets/betterui.svg" alt="betterUI logo: a U-shaped screen with a bar floating above it" width="112" height="112">
+</p>
+
+<h1 align="center">betterUI</h1>
+
+<p align="center">A faster, lighter taskbar for your computer.</p>
 
 A lightweight, native desktop shell for Windows 11: a top bar and a dock that
 replace the Windows taskbar. Written in Rust against the Win32 API directly,
@@ -96,6 +102,7 @@ Numbering rules (the last number must always count up):
 | v0.1.101 | *(tag only)* Docs: roadmap to v1.0 and the plan for v0.2.0 in this README; UAT checks S-08 and D-20 |
 | v0.1.102 | *(tag only)* CI: only milestones (`x.y.0`) are published as releases; every other version is tagged |
 | v0.1.200 | *(tag only)* Settings flyout: *Settings…* on the bar's and the dock's right-click menus or `betterui.exe --settings`; tabs Bar, Dock, Tray and General; every change applies at once |
+| v0.1.201 | *(tag only)* App icon and logo: the icon in betterui.exe, the logo in the README, the settings footer and on betterUI's windows, and a GitHub link-preview image |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 
