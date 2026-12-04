@@ -29,7 +29,7 @@ it runs on, and security.
 
 | Milestone | Area | Features |
 | --- | --- | --- |
-| v0.2.0 | **Settings** | [betterUI settings flyout](#new-features) · GPU drawing for it, only if measuring shows it is needed · [Separate size settings](#new-features) |
+| v0.2.0 | **Settings** | [betterUI settings flyout](#new-features) · ~~GPU drawing for it~~ (measured, not needed) · [Separate size settings](#new-features) |
 | v0.3.0 | **betterUI Start menu** | [Replace the Windows Start flyout](#new-features): pinned apps, all apps, power options, search, the Windows key |
 | v0.4.0 | **Menus and flyouts** | [Dark right-click menus](#new-features) · [Hide volume and Bluetooth from the tray dropdown](#new-features) · [Adjustable flyout shadows](#new-features) · [Some tray icons are missing](#known-issues-from-real-pc-testing) |
 | v0.5.0 | **Dock** | [Dock opacity setting](#new-features) · [Drag to rearrange dock icons](#new-features) |
@@ -49,13 +49,29 @@ come after `v1.0.0`.
 | Release | Feature | Performance | Security |
 | --- | --- | --- | --- |
 | v0.1.200 | **Settings flyout**, like the bar's other dropdowns and drawn in software. Opens from *Settings…* on the bar's right-click menu (under the bar) and the dock's (above the dock), or with `betterui.exe --settings` (which tells the copy already running to open it). Tabs: *Bar* (opacity, blur, visibility), *Dock* (show the dock, Start button, visibility), *Tray* (on or off), *General* (Start with Windows, open the log folder, version). Every change applies at once, with no Save button; the right-click menu items stay. It scrolls if a tab grows taller than the screen allows. Its switches, slider, choice buttons and scrolling are reused by the Start menu in v0.3. | About 5 MB more after it first opens (14.1 to 19.3 MB measured), kept like the other dropdowns: opening it again adds nothing. No CPU while closed. | Settings are saved only through the existing `config.ini` save (temp file, then rename), with values clamped as when the file is read. `--settings` sends the running copy a message that carries no data. |
-| v0.1.300 | **GPU drawing for the settings flyout, only if needed.** Probably skipped: the flyout is small, and software drawing costs about 1 ms per frame at flyout size. First measure CPU per frame while scrolling, software against GPU. Ships only if software is noticeably slow; falls back to software if the GPU can't be used (Remote Desktop, a driver reset). The bar, dock and flyouts stay software. | About 60 MB and 13 threads more while it is open. Check that memory goes back down after closing: graphics driver files may stay loaded once used. | Nothing new. |
+| v0.1.300 | **GPU drawing for the settings flyout: measured, not needed, so it stays software.** This version ships only the user-facing README (dev notes moved here). See [Settings flyout drawing, measured](#settings-flyout-drawing-measured). | Nothing new. GPU would have cost about 52 MB and 9 threads for as long as betterUI runs. | Nothing new. |
 | v0.1.400 | **Separate size settings**: dock icon size and bar height, on the settings flyout's *Dock* and *Bar* tabs and as `dock_icon_size` and `bar_height` in `config.ini`. The default still follows the display scale. | Dock icons are rebuilt once when the size changes; nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
 | **v0.2.0** | **UAT, then release.** The full checklist, a new *Settings* section (every option works from the flyout, changes reach every monitor's bar, `--settings` with and without betterUI running, sizes at 100% and 150% scaling), and the open checks S-08 and D-20. Fixes ship as fix versions (e.g. `v0.1.401`) and are re-tested. | Idle CPU and memory compared with v0.1.1. | No network connections; no personal paths in the log. |
 
-The settings flyout comes before GPU drawing so there is something real to
-measure: if software drawing scrolls smoothly, v0.1.300 is skipped and betterUI
-never pays the extra memory.
+### Settings flyout drawing, measured
+
+Measured 2026-12-03 for v0.1.300 (32-core PC, NVIDIA GPU, 100% scaling): the
+settings flyout painted 400 times per tab, software against GPU, twice.
+
+| | Software | GPU |
+| --- | --- | --- |
+| Per frame, 380×354 (*Bar* tab) | ~0.5 ms | ~0.5–0.7 ms CPU (frames wait for the screen refresh) |
+| Per frame, 380×212 (*General* tab) | ~0.4 ms | ~0.4–0.5 ms CPU |
+| First paint | under 1 ms | ~150–170 ms (loads the graphics driver) |
+| Memory and threads | +3 MB, no new threads | +52 MB private and +9 threads |
+| After the flyout closes | | Memory and threads stay: the driver stays loaded |
+
+At this size software is as fast as the GPU, and the GPU would freeze the
+first open for about 0.15 s and keep 52 MB for as long as betterUI runs. So
+v0.1.300 is skipped. No tab scrolls at 100% scaling today (all fit within the
+560 px limit); a frame scales with the flyout's area, so at 150% it is about
+1 ms, still fine while scrolling. Revisit for the Start menu (v0.3), which is
+larger.
 
 ## Versions
 
@@ -87,7 +103,7 @@ Numbering rules (the last number must always count up):
 | v0.1.102 | *(tag only)* CI: only milestones (`x.y.0`) are published as releases; every other version is tagged |
 | v0.1.200 | *(tag only)* Settings flyout: *Settings…* on the bar's and the dock's right-click menus or `betterui.exe --settings`; tabs Bar, Dock, Tray and General; every change applies at once |
 | v0.1.201 | *(tag only)* App icon and logo: the icon in betterui.exe, the logo in the README, the settings footer and on betterUI's windows, and a GitHub link-preview image |
-| v0.1.300 | *(in progress)* README made user-facing; roadmap, versions and future work moved to `docs/CLAUDE.md` |
+| v0.1.300 | *(tag only)* README made user-facing; roadmap, versions and future work moved to `docs/CLAUDE.md`. GPU drawing for the settings flyout measured and not needed |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 
