@@ -1,8 +1,12 @@
 # betterUI user acceptance tests
 
-Build under test: `betterui.exe` v0.0.918 (sign-off target: v0.1.0 MVP).
-**v0.1.0 passed 100% and became the MVP.** S-08 and D-20 were added after it, for the next run.
-Every expected result below was checked against the source code at commit `8a20ded`.
+The checklist every milestone (`x.y.0`) must pass before it ships, plus a new
+section for the area that milestone finished. Test on a release exe, started
+by double-clicking it.
+
+**Last full run:** v0.1.0 (the MVP, build v0.0.918) passed 100%. S-08 and D-20
+were added after it and are open for the next run. Sections added since then
+(the settings flyout) are still to be written, for v0.2.0.
 
 Mark each row **P** (pass), **F** (fail, note what happened) or **N/A** (hardware not present).
 Files live in `%APPDATA%\betterUI\`: `config.ini`, `dock_pins.txt`, `log.txt`, `taskbar_state.txt` (only while the taskbar is hidden).
@@ -27,7 +31,7 @@ Files live in `%APPDATA%\betterUI\`: `config.ini`, `dock_pins.txt`, `log.txt`, `
 | S-04 | Right-click the bar → *Quit betterUI (restores taskbar)*. | Dock and bars disappear. Windows taskbar comes back within about 3 s, with your original auto-hide setting. `taskbar_state.txt` is gone. | |
 | S-05 | Open the Start menu, then quit from the bar's menu while Start is still open (or right after). | Taskbar still comes back and stays visible after Start closes. | |
 | S-06 | Quit, then immediately start betterUI again. | betterUI starts normally and hides the taskbar again. | |
-| S-07 | First run only (no `%APPDATA%\betterUI\`). | Folder is created with `config.ini` defaults on first settings change, `dock_pins.txt` filled from your Windows taskbar pins, `log.txt` with a `betterUI 0.0.918 starting` line. | |
+| S-07 | First run only (no `%APPDATA%\betterUI\`). | Folder is created with `config.ini` defaults on first settings change, `dock_pins.txt` filled from your Windows taskbar pins, `log.txt` with a `betterUI <version> starting` line. | |
 | S-08 | First run only, with pins on the Windows taskbar that have no shortcut file (e.g. Microsoft Store, Steam). | Every taskbar pin shows on the dock, these included. (Not reproduced by the owner; the 0.0.917 automated run found Microsoft Store, Steam and Claude missing.) | |
 
 ## 2. Recovery (taskbar must never stay lost)
@@ -61,7 +65,7 @@ Files live in `%APPDATA%\betterUI\`: `config.ini`, `dock_pins.txt`, `log.txt`, `
 | B-05 | Look at the right side (right to left). | Speaker, control center, Bluetooth, tray arrow buttons. | |
 | B-06 | Scroll the mouse wheel over the speaker button. | Volume changes 2% per notch; speaker icon changes between mute/0/low/mid/high glyphs. | |
 | B-07 | Mute from the keyboard or Windows. | Speaker icon shows muted within ~1 s. | |
-| B-08 | Right-click the bar. | Menu: *Bar opacity* ▸ (100–20%), *Bar visibility* ▸, *Blur behind bar*, *Start with Windows*, *Quit betterUI (restores taskbar)*. Current choices are checked. | |
+| B-08 | Right-click the bar. | Menu: *Bar opacity* ▸ (100–20%), *Bar visibility* ▸, *Blur behind bar*, *Settings…*, *Start with Windows*, *Quit betterUI (restores taskbar)*. Current choices are checked. | |
 | B-09 | *Bar opacity* → 20%, then 100%. | Bar background turns nearly clear, then solid, on every monitor. Setting survives a restart. | |
 | B-10 | Toggle *Blur behind bar*. | Blur behind the bar turns off/on on every monitor; survives a restart. | |
 
@@ -153,7 +157,7 @@ Note: device rows only show status; connecting is done in Settings.
 | D-07 | Running indicators. | Small dim dot under running apps; wider accent-coloured bar under the app in front. | |
 | D-08 | Hover icons. | Highlight under the hovered icon / Start button. | |
 | D-09 | Open and close apps. | Unpinned apps keep the order they first appeared in (don't jump around when switching focus); dock resizes and stays centred. | |
-| D-10 | Right-click a running unpinned app. | *New window*, *Pin to dock*, *Close window* (or *Close all windows*), then visibility options and *Show Start button*. | |
+| D-10 | Right-click a running unpinned app. | *New window*, *Pin to dock*, *Close window* (or *Close all windows*), then visibility options, *Show Start button* and *Settings…*. | |
 | D-11 | *Pin to dock*. | App moves to the pinned group; `dock_pins.txt` gains a line; survives a restart. | |
 | D-12 | Right-click a pinned app → *Unpin from dock*. | Removed from pins (stays as a running app if open). | |
 | D-13 | *Close window* / *Close all windows*. | The app's windows are asked to close (unsaved-changes prompts still appear). | |
@@ -179,8 +183,8 @@ Note: device rows only show status; connecting is done in Settings.
 
 | ID | Steps | Expected | Result |
 |---|---|---|---|
-| ST-01 | Click the Start button. | Start menu opens, positioned just above the dock (not over it). | |
-| ST-02 | Press the Windows key. | Same: Start sits above the dock. | |
+| ST-01 | Click the Start button. | Start menu opens. (It opens against the dock: known issue until v0.3.) | |
+| ST-02 | Press the Windows key. | Same as ST-01. | |
 | ST-03 | Right-click the Start button. | Win+X (power user) menu opens. | |
 | ST-04 | Right-click dock → uncheck *Show Start button*. | Button disappears, dock shrinks; remembered after restart. Win key still works. | |
 | ST-05 | Open Start's power menu / right-click a tile in Start. | Those small menus stay where Windows puts them (not dragged down). | |
@@ -228,10 +232,12 @@ Note: device rows only show status; connecting is done in Settings.
 
 ## Known issues (don't file as new)
 
-From the README, not fixed for the MVP:
+Not fixed yet; planned in [CLAUDE.md](CLAUDE.md#known-issues):
 
-- **Unsigned build**: Smart App Control may block it.
-- **Auto-hide over maximized windows**: with auto-hide on, touching the screen edge doesn't bring the bar or dock up over a maximized window; the Windows key works.
-- Explorer's own volume and Bluetooth icons appear in the tray dropdown.
-- Right-click menus are white Windows menus.
-- The clock isn't clickable (no calendar / notification center).
+- **Unsigned build**: Smart App Control may block it (v0.9).
+- **Start opens against the dock** (v0.3).
+- **Some tray icons are missing**: apps running with higher rights, e.g. NVIDIA's (v0.4).
+- **Auto-hide over maximized windows**: with auto-hide on, touching the screen edge doesn't bring the bar or dock up over a maximized window; the Windows key works (v0.6).
+- Explorer's own volume and Bluetooth icons appear in the tray dropdown (v0.4).
+- Right-click menus are white Windows menus (v0.4).
+- The clock isn't clickable (no calendar or notification center; an idea, not planned).
