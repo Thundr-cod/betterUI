@@ -2,6 +2,7 @@
 // %APPDATA%\betterUI\config.ini so they can also be edited by hand.
 
 use std::fs;
+use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Config {
@@ -18,6 +19,25 @@ pub struct Config {
     pub bar_mode: DockMode,
     /// Collect tray icons for the bar's tray dropdown.
     pub tray_enabled: bool,
+    /// Height of the top bar in logical pixels (times the display scale).
+    /// Its text and buttons grow and shrink with it.
+    pub bar_height: u32,
+    /// Size of the dock's app icons in logical pixels (times the display
+    /// scale). The dock grows and shrinks with them.
+    pub dock_icon_size: u32,
+}
+
+/// The bar heights and dock icon sizes allowed, so a hand-edited config.ini
+/// can't make a 0 px or screen-sized bar.
+pub const BAR_HEIGHTS: RangeInclusive<u32> = 24..=48;
+pub const DOCK_ICON_SIZES: RangeInclusive<u32> = 24..=64;
+pub const DEFAULT_BAR_HEIGHT: u32 = 32;
+pub const DEFAULT_DOCK_ICON_SIZE: u32 = 30;
+
+/// A size read from config.ini (optionally ending in "px"), kept in `range`.
+fn parse_size(value: &str, range: &RangeInclusive<u32>) -> Option<u32> {
+    let v = value.trim_end_matches("px").trim().parse::<u32>().ok()?;
+    Some(v.clamp(*range.start(), *range.end()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,7 +76,17 @@ fn parse_bool(value: &str) -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { bar_opacity: 60, bar_blur: true, dock_enabled: true, dock_mode: DockMode::Smart, dock_start: true, bar_mode: DockMode::Always, tray_enabled: true }
+        Self {
+            bar_opacity: 60,
+            bar_blur: true,
+            dock_enabled: true,
+            dock_mode: DockMode::Smart,
+            dock_start: true,
+            bar_mode: DockMode::Always,
+            tray_enabled: true,
+            bar_height: DEFAULT_BAR_HEIGHT,
+            dock_icon_size: DEFAULT_DOCK_ICON_SIZE,
+        }
     }
 }
 
@@ -103,6 +133,8 @@ impl Config {
                 "tray_enabled" => c.tray_enabled = parse_bool(value),
                 "bar_mode" => c.bar_mode = DockMode::parse(value, DockMode::Always),
                 "dock_mode" => c.dock_mode = DockMode::parse(value, DockMode::Smart),
+                "bar_height" => c.bar_height = parse_size(value, &BAR_HEIGHTS).unwrap_or(c.bar_height),
+                "dock_icon_size" => c.dock_icon_size = parse_size(value, &DOCK_ICON_SIZES).unwrap_or(c.dock_icon_size),
                 _ => {}
             }
         }
@@ -142,14 +174,26 @@ impl Config {
              # bar_mode: always (keeps its strip), autohide, smart (hide when a window covers it)\n\
              bar_mode = {}\n\
              # tray_enabled: true/false, show the system tray dropdown on the bar\n\
-             tray_enabled = {}\n",
+             tray_enabled = {}\n\
+             # bar_height: {}-{}, the bar's height in pixels at 100% display scale (default {})\n\
+             bar_height = {}\n\
+             # dock_icon_size: {}-{}, the dock's icon size in pixels at 100% display scale (default {})\n\
+             dock_icon_size = {}\n",
             self.bar_opacity,
             self.bar_blur,
             self.dock_enabled,
             self.dock_mode.as_str(),
             self.dock_start,
             self.bar_mode.as_str(),
-            self.tray_enabled
+            self.tray_enabled,
+            BAR_HEIGHTS.start(),
+            BAR_HEIGHTS.end(),
+            DEFAULT_BAR_HEIGHT,
+            self.bar_height,
+            DOCK_ICON_SIZES.start(),
+            DOCK_ICON_SIZES.end(),
+            DEFAULT_DOCK_ICON_SIZE,
+            self.dock_icon_size
         )
     }
 }
@@ -170,9 +214,21 @@ mod tests {
             dock_start: false,
             bar_mode: DockMode::Smart,
             tray_enabled: false,
+            bar_height: 40,
+            dock_icon_size: 48,
         };
         assert_eq!(Config::parse(&c.to_text()), c);
         let other = Config { dock_mode: DockMode::Always, bar_mode: DockMode::AutoHide, ..c };
         assert_eq!(Config::parse(&other.to_text()), other);
+    }
+
+    #[test]
+    fn sizes_are_kept_in_range() {
+        let c = Config::parse("bar_height = 0\ndock_icon_size = 4000\n");
+        assert_eq!((c.bar_height, c.dock_icon_size), (*BAR_HEIGHTS.start(), *DOCK_ICON_SIZES.end()));
+        // "px" is allowed; anything that isn't a number keeps the default.
+        let c = Config::parse("bar_height = 36px\ndock_icon_size = -5\n");
+        assert_eq!((c.bar_height, c.dock_icon_size), (36, DEFAULT_DOCK_ICON_SIZE));
+        assert!(BAR_HEIGHTS.contains(&DEFAULT_BAR_HEIGHT) && DOCK_ICON_SIZES.contains(&DEFAULT_DOCK_ICON_SIZE));
     }
 }

@@ -873,7 +873,7 @@ mod tests {
         let windows = [window(1, calc_id), window(2, store_id), window(3, store_id)];
         let items = dock_items(&pins, &windows);
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].windows, vec![HWND(1 as *mut _)]);
+        assert_eq!(items[0].windows, vec![HWND(std::ptr::dangling_mut())]);
         // Not pinned: one icon for both Store windows, launchable and so pinnable.
         assert!(!items[1].pinned);
         assert_eq!(items[1].launch.as_deref(), Some(format!("shell:AppsFolder\\{store_id}").as_str()));

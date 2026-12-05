@@ -49,6 +49,8 @@ Windows Smart App Control may block it (see the
   it. In Settings (*Bar*) or the bar's right-click menu.
 - **Look:** bar opacity and blur behind the bar, in Settings (*Bar*)
   or the bar's right-click menu. Flyouts and the dock follow the bar's opacity.
+- **Sizes:** the bar's height and the dock's icon size, each on its own, in
+  Settings (*Bar* and *Dock*). Both still grow with Windows' display scale.
 - **Dock:** click an app to open or focus it (click again to minimize),
   middle-click for a new window, right-click to pin/unpin, close, or change
   when the dock hides. It starts with your taskbar pins; the list lives in

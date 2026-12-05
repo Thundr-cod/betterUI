@@ -37,7 +37,7 @@ The exe is `target\release\betterui.exe`.
 
 | Milestone | Area | Features |
 | --- | --- | --- |
-| v0.2.0 | **Settings** | Settings flyout (done, v0.1.200) · ~~GPU drawing for it~~ (measured, not needed, v0.1.300) · [Separate size settings](#new-features) |
+| v0.2.0 | **Settings** | Settings flyout (done, v0.1.200) · ~~GPU drawing for it~~ (measured, not needed, v0.1.300) · Separate size settings (done, v0.1.400) |
 | v0.3.0 | **betterUI Start menu** | [Replace the Windows Start flyout](#new-features): pinned apps, all apps, power options, search, the Windows key |
 | v0.4.0 | **Menus and flyouts** | [Dark right-click menus](#new-features) · [Hide volume and Bluetooth from the tray dropdown](#new-features) · [Adjustable flyout shadows](#new-features) · [Some tray icons are missing](#known-issues) |
 | v0.5.0 | **Dock** | [Dock opacity setting](#new-features) · [Drag to rearrange dock icons](#new-features) |
@@ -61,7 +61,7 @@ magnification).
 | --- | --- | --- | --- |
 | v0.1.200 | **Settings flyout** *(done)*, like the bar's other dropdowns and drawn in software. Opens from *Settings…* on the bar's right-click menu (under the bar) and the dock's (above the dock), or with `betterui.exe --settings` (which tells the copy already running to open it). Tabs: *Bar* (opacity, blur, visibility), *Dock* (show the dock, Start button, visibility), *Tray* (on or off), *General* (Start with Windows, open the log folder, version). Every change applies at once, with no Save button; the right-click menu items stay. It scrolls if a tab grows taller than the screen allows. Its switches, slider, choice buttons and scrolling are reused by the Start menu in v0.3. | About 5 MB more after it first opens (14.1 to 19.3 MB measured), kept like the other dropdowns: opening it again adds nothing. No CPU while closed. | Settings are saved only through the existing `config.ini` save (temp file, then rename), with values clamped as when the file is read. `--settings` sends the running copy a message that carries no data. |
 | v0.1.300 | **GPU drawing for the settings flyout** *(done: measured, not needed, so it stays software)*. This version also made the README user-facing and moved these notes here. See [Settings flyout drawing, measured](#settings-flyout-drawing-measured). | Nothing new. The GPU would have cost about 52 MB and 9 threads for as long as betterUI runs. | Nothing new. |
-| v0.1.400 | **Separate size settings**: dock icon size and bar height, on the settings flyout's *Dock* and *Bar* tabs and as `dock_icon_size` and `bar_height` in `config.ini`. The default still follows the display scale. | Dock icons are rebuilt once when the size changes; nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
+| v0.1.400 | **Separate size settings** *(done)*: a *Height* slider on the settings flyout's *Bar* tab (24–48 px, default 32) and an *Icon size* slider on its *Dock* tab (24–64 px, default 30), in steps of 2, and `bar_height` and `dock_icon_size` in `config.ini`. Both are logical pixels, so they still grow with the display scale; the bar's text and buttons and the whole dock scale with them. An open settings flyout moves with the bar or dock it opened from. | Changing a size redraws the bar and reloads the dock's icons at the new size, once per slider step; icons of the old size are dropped, so dragging the slider doesn't pile up memory. Nothing ongoing. | Sizes are clamped to a sane range, so a hand-edited `config.ini` can't make a 0 px or screen-sized bar. |
 | **v0.2.0** | **UAT, then release.** The full checklist, a new *Settings* section (every option works from the flyout, changes reach every monitor's bar, `--settings` with and without betterUI running, sizes at 100% and 150% scaling), and the open checks S-08 and D-20. Fixes ship as fix versions (e.g. `v0.1.401`) and are re-tested. | Idle CPU and memory compared with v0.1.1. | No network connections; no personal paths in the log. |
 
 ### Later milestones
@@ -197,6 +197,7 @@ Toward `v0.2.0` features are `v0.1.200`, `v0.1.300`, … because `v0.1.101` and
 | v0.1.200 | *(tag only)* Settings flyout: *Settings…* on the bar's and the dock's right-click menus or `betterui.exe --settings`; tabs Bar, Dock, Tray and General; every change applies at once |
 | v0.1.201 | *(tag only)* App icon and logo: the icon in betterui.exe, the logo in the README, the settings footer and on betterUI's windows, and a GitHub link-preview image |
 | v0.1.300 | *(tag only)* README made user-facing; development notes moved to `docs/CLAUDE.md` and tidied. GPU drawing for the settings flyout measured and not needed |
+| v0.1.400 | *(tag only)* Separate size settings: the bar's height and the dock's icon size, on the settings flyout's *Bar* and *Dock* tabs or as `bar_height` and `dock_icon_size` in `config.ini` |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 
@@ -222,7 +223,7 @@ dock pin matching and Steam (v0.0.804), starting at sign-in (v0.0.805).
 
 | Feature | Planned | Notes |
 | --- | --- | --- |
-| **Separate size settings** | v0.2 | Set the size of dock icons and the height of the top bar independently, instead of both following Windows' display scale. |
+| **Separate size settings** | Done (v0.1.400) | Set the size of dock icons and the height of the top bar independently, instead of both following Windows' display scale. |
 | **Replace the Windows Start flyout** | v0.3 | betterUI's own Start menu, drawn like the rest of the shell: pinned apps, all apps, search and power options. Opens from the dock's Start button and the Windows key. Because betterUI places it, it also stops Start opening against the dock. |
 | **Dark right-click menus** | v0.4 | The flyouts already match the dock's colour, but right-clicking the bar or the dock opens a white Windows menu. Draw those menus dark too, so the whole shell matches. |
 | **Hide volume and Bluetooth from the tray dropdown** | v0.4 | Explorer's own volume and Bluetooth icons duplicate betterUI's volume and Bluetooth buttons, so leave them out of the tray dropdown. |
