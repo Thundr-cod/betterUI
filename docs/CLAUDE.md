@@ -41,7 +41,7 @@ The exe is `target\release\betterui.exe`.
 | v0.3.0 | **betterUI Start menu** | [Replace the Windows Start flyout](#new-features): pinned apps, all apps, power options, search, the Windows key |
 | v0.4.0 | **Menus and flyouts** | [Dark right-click menus](#new-features) · [Hide volume and Bluetooth from the tray dropdown](#new-features) · [Adjustable flyout shadows](#new-features) · [Some tray icons are missing](#known-issues) |
 | v0.5.0 | **Dock** | [Dock opacity setting](#new-features) · [Drag to rearrange dock icons](#new-features) |
-| v0.6.0 | **Top bar** | [Start button on the top bar](#new-features) · [Show auto-hidden bar and dock over maximized windows](#new-features) |
+| v0.6.0 | **Top bar** | [Start button on the top bar](#new-features) · ~~Show auto-hidden bar and dock over maximized windows~~ (done, v0.1.401) · [Auto-hidden bar covers maximized windows](#known-issues) (research first) |
 | v0.7.0 | **Motion polish** | [Motion polish](#motion-polish) · [Animate dock icons in](#new-features) |
 | v0.8.0 | **Themes** | [Themes](#new-features) · [Glass styles](#new-features) · [Square or rounded corners](#new-features) |
 | v0.9.0 | **Release prep** | Signing (see [Still open: how v1.0.0 is signed](#still-open-how-v100-is-signed)) · the release candidate |
@@ -77,8 +77,9 @@ since fixes in between shift them.
   icons (research and fix, or document).
 - **v0.5.0, Dock:** dock opacity setting (on the settings flyout) · drag to
   rearrange dock icons.
-- **v0.6.0, Top bar:** Start button on the top bar · show auto-hidden bar and
-  dock over maximized windows.
+- **v0.6.0, Top bar:** Start button on the top bar · make room for the
+  auto-hidden bar (a [known issue](#known-issues): find what resets the work
+  area first).
 - **v0.7.0, Motion polish** (numbers are the rules in [Motion polish](#motion-polish)):
   1. Follow Windows' *Animation effects* setting; flyouts open and close with
      ease-out, from 95% scale, exits shorter (rules 1, 2, 10, 15).
@@ -198,6 +199,7 @@ Toward `v0.2.0` features are `v0.1.200`, `v0.1.300`, … because `v0.1.101` and
 | v0.1.201 | *(tag only)* App icon and logo: the icon in betterui.exe, the logo in the README, the settings footer and on betterUI's windows, and a GitHub link-preview image |
 | v0.1.300 | *(tag only)* README made user-facing; development notes moved to `docs/CLAUDE.md` and tidied. GPU drawing for the settings flyout measured and not needed |
 | v0.1.400 | *(tag only)* Separate size settings: the bar's height and the dock's icon size, on the settings flyout's *Bar* and *Dock* tabs or as `bar_height` and `dock_icon_size` in `config.ini` |
+| v0.1.401 | *(tag only)* Fixes: with the bar on *Always*, its strip is kept after switching visibility (Explorer accepts the strip but doesn't apply it while its taskbar is hidden, so betterUI sets the work area itself, checks it every second and gives it back when leaving *Always*); the auto-hidden bar and dock show over maximized windows (they were taken for fullscreen apps) |
 
 v0.0.1 was never published on its own (its PR merged together with v0.0.2's), so v0.0.2 is the first release. Versions marked *(tag only)* have no release on the Releases page.
 
@@ -214,6 +216,7 @@ Found while testing on a real Windows 11 PC and not fixed yet. The README's
 | **Start opens touching the dock** | Windows places Start where its own (hidden) taskbar would be, so it opens against the dock (on older Windows 11 builds, partly over it). betterUI doesn't move it: the window hook that did cost about 1% of a core on every mouse move and didn't work on newer builds. | v0.3 (betterUI's own Start menu) |
 | **Some tray icons are missing** | Icons of apps running with higher rights (e.g. NVIDIA's) don't appear in the tray dropdown, likely because they don't receive betterUI's request to re-send their icons. They are still in the Windows tray after quitting. | v0.4 |
 | **Unreproduced: S-08 and D-20** | Seen once in an automated run, not by the owner: some taskbar pins missing from the dock on first run, and focus lost after a dock right-click menu. Checked again in the next UAT. | v0.2 UAT |
+| **Auto-hidden bar covers maximized windows** | With the bar on *Auto-hide*, it slides in over the top of a maximized window instead of pushing it down. Five ways of reserving the strip while the bar is out were tried in v0.1.401 (setting the work area; registering as an app bar; not reporting the slide to Explorer; both; only once fully in): each time the work area was reset to the whole screen within about a second, and the window jumped up and down. Next step: log the work area to the millisecond against betterUI's 300 ms check that keeps the Windows taskbar hidden, the likeliest trigger. *Always* keeps its strip. | v0.6 (research first) |
 
 Tested on real hardware and working: multiple monitors, brightness on DDC/CI
 monitors, tray click forwarding, the dock divider and icon fixes (v0.0.803),
@@ -231,7 +234,7 @@ dock pin matching and Steam (v0.0.804), starting at sign-in (v0.0.805).
 | **Dock opacity setting** | v0.5 | A *Dock opacity* slider on the settings flyout's *Dock* tab (and in `config.ini`), like *Bar opacity* (20–100%). Today the dock follows the bar's opacity, at 40% or more. |
 | **Drag to rearrange dock icons** | v0.5 | Drag a pinned icon along the dock to change its place; the new order is saved to `dock_pins.txt`. Today the order can only be changed by editing that file. |
 | **Start button on the top bar** | v0.6 | A clickable Start button at the left end of the top bar too (the dock has one since v0.0.900). |
-| **Show auto-hidden bar and dock over maximized windows** | v0.6 | With auto-hide on (and "hide when a window covers it" off), touching the screen edge doesn't bring the bar or dock up over a maximized window. Pressing the Windows key works for now. |
+| **Show auto-hidden bar and dock over maximized windows** | Done (v0.1.401) | With auto-hide on (and "hide when a window covers it" off), touching the screen edge doesn't bring the bar or dock up over a maximized window. Pressing the Windows key works for now. |
 | **Motion polish** | v0.7 | Small animations that make the bar, flyouts and dock feel smooth. See [Motion polish](#motion-polish). |
 | **Animate dock icons in** | v0.7 | A newly opened app's icon pops onto the dock. Slide or fade it in, the way the Windows taskbar animates new buttons up from the bottom. |
 | **Themes** | v0.8 | Selectable colour, font and shape themes for the bar, flyouts and dock, beyond the current opacity and blur settings. |

@@ -76,6 +76,9 @@ Windows Smart App Control may block it (see the
 - **Smart App Control blocks betterUI**, because the exe isn't signed yet.
 - **Start opens right against the dock**, because Windows places it where its
   own hidden taskbar would be. betterUI's own Start menu will fix this.
+- **The auto-hidden bar covers maximized windows**: with the bar on
+  *Auto-hide*, it slides in over the top of a maximized window instead of
+  making room. Set the bar to *Always* to keep its space free.
 
 ## Coming next
 
@@ -83,7 +86,7 @@ Windows Smart App Control may block it (see the
 - **v0.3:** betterUI's own Start menu
 - **v0.4:** dark right-click menus and tidier flyouts
 - **v0.5:** dock opacity and drag to rearrange dock icons
-- **v0.6:** a Start button on the top bar, and auto-hidden bar and dock that show over maximized windows
+- **v0.6:** a Start button on the top bar, and an auto-hidden bar that makes room for maximized windows
 - **v0.7:** smoother animations
 - **v0.8:** themes and glass styles
 - **v1.0:** the signed public release

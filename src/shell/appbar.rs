@@ -31,16 +31,14 @@ fn data(hwnd: HWND) -> APPBARDATA {
 pub fn register(hwnd: HWND, callback_msg: u32) {
     let mut abd = data(hwnd);
     abd.uCallbackMessage = callback_msg;
-    unsafe {
-        SHAppBarMessage(ABM_NEW, &mut abd);
-    }
+    let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) };
+    note(|| format!("appbar: register -> {ok} (0 = already registered)"));
 }
 
 pub fn unregister(hwnd: HWND) {
     let mut abd = data(hwnd);
-    unsafe {
-        SHAppBarMessage(ABM_REMOVE, &mut abd);
-    }
+    let ok = unsafe { SHAppBarMessage(ABM_REMOVE, &mut abd) };
+    note(|| format!("appbar: unregister -> {ok}"));
 }
 
 /// Reserve a strip `height` pixels tall at the top of `monitor`.
@@ -54,12 +52,32 @@ pub fn reserve_top(hwnd: HWND, monitor: RECT, height: i32) -> RECT {
         right: monitor.right,
         bottom: monitor.top + height,
     };
+    let asked = abd.rc;
     unsafe {
-        SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        let query = SHAppBarMessage(ABM_QUERYPOS, &mut abd);
+        let offered = abd.rc;
         abd.rc.bottom = abd.rc.top + height;
-        SHAppBarMessage(ABM_SETPOS, &mut abd);
+        let set = SHAppBarMessage(ABM_SETPOS, &mut abd);
+        note(|| format!("appbar: asked {} -> offered {} (query {query}), set {} (set {set})", show(&asked), show(&offered), show(&abd.rc)));
     }
     abd.rc
+}
+
+/// Make `top` the top of the work area `work` (the part of a monitor that
+/// maximized windows fill), keeping its other edges. While its taskbar is
+/// hidden, Explorer accepts an app bar's position (ABM_SETPOS returns 1)
+/// but doesn't change the work area, so the bar does it itself. Windows
+/// then fits maximized windows to the new area. Returns whether it worked.
+pub fn set_work_top(work: RECT, top: i32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPIF_SENDCHANGE, SPI_SETWORKAREA,
+    };
+    let mut area = RECT { top, ..work };
+    let ok = unsafe { SystemParametersInfoW(SPI_SETWORKAREA, 0, Some(&mut area as *mut RECT as *mut _), SPIF_SENDCHANGE) };
+    if let Err(e) = &ok {
+        crate::log::write(&format!("could not set the work area to {}: {e:?}", show(&area)));
+    }
+    ok.is_ok()
 }
 
 pub fn activated(hwnd: HWND) {
@@ -75,4 +93,34 @@ pub fn moved(hwnd: HWND) {
     unsafe {
         SHAppBarMessage(ABM_WINDOWPOSCHANGED, &mut abd);
     }
+}
+
+// ---- Diagnostics ------------------------------------------------------------
+// Logs what Windows answers for the next few app bar calls, to find why the
+// bar's reserved strip is sometimes not kept after switching bar visibility.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+static LOG_CALLS: AtomicU32 = AtomicU32::new(0);
+
+/// Log the next `calls` app bar calls.
+pub fn log_next(calls: u32) {
+    LOG_CALLS.store(calls, Ordering::Relaxed);
+}
+
+/// Are app bar calls being logged right now?
+pub fn logging() -> bool {
+    LOG_CALLS.load(Ordering::Relaxed) > 0
+}
+
+fn note(line: impl FnOnce() -> String) {
+    let left = LOG_CALLS.load(Ordering::Relaxed);
+    if left > 0 {
+        LOG_CALLS.store(left - 1, Ordering::Relaxed);
+        crate::log::write(&line());
+    }
+}
+
+pub fn show(r: &RECT) -> String {
+    format!("({},{})-({},{})", r.left, r.top, r.right, r.bottom)
 }
