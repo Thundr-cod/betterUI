@@ -44,7 +44,9 @@ use crate::ui::window::{self, Menu, MA_NOACTIVATE, WM_UNMINIMIZE};
 use crate::ui::{self, backdrop, R, DIM, FAINT, FG, ICON_BLUETOOTH, ICON_WIFI};
 
 // ---- Look -----------------------------------------------------------------
-const BAR_HEIGHT: f32 = 32.0; // logical pixels (scaled by DPI)
+/// The bar's contents are drawn for this height (logical pixels) and
+/// scaled to the `bar_height` setting.
+const DESIGN_HEIGHT: f32 = 32.0;
 const BG_RGB: (f32, f32, f32) = (0.06, 0.06, 0.08);
 
 // Segoe Fluent Icons glyphs
@@ -119,6 +121,8 @@ struct Bar {
     config: Config,
     gfx: Gfx,
     fonts: Formats,
+    /// The scale `fonts` were made for.
+    fonts_scale: f32,
     dpi: u32,
     width: i32,
     height: i32,
@@ -311,6 +315,7 @@ impl Bar {
             config: Config::load(),
             gfx,
             fonts,
+            fonts_scale: 1.0,
             dpi: 96,
             width: 0,
             height: 0,
@@ -334,8 +339,10 @@ impl Bar {
         })
     }
 
+    /// How much bigger than its design size the bar is drawn: the display
+    /// scale times the `bar_height` setting.
     fn scale(&self) -> f32 {
-        self.dpi as f32 / 96.0
+        self.dpi as f32 / 96.0 * self.config.bar_height as f32 / DESIGN_HEIGHT
     }
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
@@ -388,13 +395,16 @@ impl Bar {
                 Some(LRESULT(0))
             }
             WM_CONFIG_CHANGED => {
-                let old_mode = self.config.bar_mode;
+                let old = self.config;
                 // Unreadable file: keep the current settings instead of defaults.
                 if let Some(c) = Config::load_checked() {
                     self.config = c;
                 }
-                if self.config.bar_mode != old_mode {
-                    self.apply_mode(old_mode);
+                if self.config.bar_mode != old.bar_mode {
+                    self.apply_mode(old.bar_mode);
+                } else if self.config.bar_height != old.bar_height {
+                    self.reposition();
+                    settings_flyout::edge_moved(SettingsFrom::Bar, self.monitor.rect, self.origin.1 + self.height);
                 }
                 backdrop::set_blur(self.hwnd, self.config.bar_blur);
                 window::invalidate(self.hwnd);
@@ -646,15 +656,19 @@ impl Bar {
         let hmon = unsafe { MonitorFromRect(&self.monitor.rect, MONITOR_DEFAULTTONEAREST) };
         let Some(m) = window::monitor_info(hmon) else { return };
         self.monitor.rect = m.rect;
-        if m.dpi != self.dpi {
-            self.dpi = m.dpi;
-            match make_formats(&self.gfx, self.scale()) {
-                Ok(f) => self.fonts = f,
+        self.dpi = m.dpi;
+        let s = self.scale();
+        if s != self.fonts_scale {
+            match make_formats(&self.gfx, s) {
+                Ok(f) => {
+                    self.fonts = f;
+                    self.fonts_scale = s;
+                }
                 Err(e) => log::write(&format!("font setup failed: {e:?}")),
             }
         }
 
-        let height = (BAR_HEIGHT * self.scale()).round() as i32;
+        let height = (DESIGN_HEIGHT * s).round() as i32;
         let rc = if self.config.bar_mode == DockMode::Always {
             appbar::reserve_top(self.hwnd, m.rect, height)
         } else {
@@ -664,6 +678,7 @@ impl Bar {
         self.origin = (rc.left, rc.top);
         self.width = rc.right - rc.left;
         self.height = rc.bottom - rc.top;
+        self.slide.resized(self.hidden_offset());
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,

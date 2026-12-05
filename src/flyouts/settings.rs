@@ -11,6 +11,7 @@
 // registered window message that carries no data.
 
 use std::cell::RefCell;
+use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 
 use windows::core::{w, Result, HSTRING};
@@ -25,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::popup::{self, Popup};
-use crate::config::{Config, DockMode};
+use crate::config::{Config, DockMode, BAR_HEIGHTS, DEFAULT_BAR_HEIGHT, DEFAULT_DOCK_ICON_SIZE, DOCK_ICON_SIZES};
 use crate::log;
 use crate::shell::dock;
 use crate::ui::controls::{self, Item, Look, Scroll, SliderPlace};
@@ -48,6 +49,59 @@ const MAX_HEIGHT: f32 = 560.0;
 const ROW_HOVER: Color = Color(1.0, 1.0, 1.0, 0.10);
 const DISABLED_TEXT: Color = Color(1.0, 1.0, 1.0, 0.36);
 const OPACITY_STEP: u32 = 5;
+/// Sizes move in whole steps of this many pixels.
+const SIZE_STEP: u32 = 2;
+
+/// A setting changed with a slider.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Level {
+    Opacity,
+    BarHeight,
+    DockIconSize,
+}
+
+impl Level {
+    /// The values it can take and the step between them.
+    fn range(self) -> (RangeInclusive<u32>, u32) {
+        match self {
+            Level::Opacity => (0..=100, OPACITY_STEP),
+            Level::BarHeight => (BAR_HEIGHTS, SIZE_STEP),
+            Level::DockIconSize => (DOCK_ICON_SIZES, SIZE_STEP),
+        }
+    }
+
+    fn get(self, c: &Config) -> u32 {
+        match self {
+            Level::Opacity => c.bar_opacity,
+            Level::BarHeight => c.bar_height,
+            Level::DockIconSize => c.dock_icon_size,
+        }
+    }
+
+    fn set(self, c: &mut Config, v: u32) {
+        match self {
+            Level::Opacity => c.bar_opacity = v,
+            Level::BarHeight => c.bar_height = v,
+            Level::DockIconSize => c.dock_icon_size = v,
+        }
+    }
+
+    /// Where `v` sits along the slider, 0..1.
+    fn fraction(self, v: u32) -> f32 {
+        let (range, _) = self.range();
+        let (lo, hi) = (*range.start() as f32, *range.end() as f32);
+        ((v as f32 - lo) / (hi - lo)).clamp(0.0, 1.0)
+    }
+
+    /// The value at `fraction` along the slider, on a whole step.
+    fn value_at(self, fraction: f32) -> u32 {
+        let (range, step) = self.range();
+        let (lo, hi) = (*range.start(), *range.end());
+        let v = lo as f32 + fraction.clamp(0.0, 1.0) * (hi - lo) as f32;
+        let stepped = lo + ((v - lo as f32) / step as f32).round() as u32 * step;
+        stepped.clamp(lo, hi)
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tab {
@@ -75,13 +129,13 @@ enum Hit {
     Switch(Switch),
     BarMode(DockMode),
     DockMode(DockMode),
-    Opacity,
+    Slider(Level),
     OpenLogFolder,
     Thumb,
 }
 
 enum Drag {
-    Opacity(SliderPlace),
+    Slider(Level, SliderPlace),
     /// Mouse y and scroll offset when the thumb was grabbed.
     Thumb(f32, f32),
 }
@@ -120,7 +174,8 @@ struct Flyout {
     scroll: Scroll,
     /// Where things were last drawn, for the mouse.
     hits: Vec<(R, Hit)>,
-    slider: SliderPlace,
+    /// The sliders on the current tab, where they were last drawn.
+    sliders: Vec<(Level, SliderPlace)>,
     thumb: Option<R>,
     hover: Option<Hit>,
     pressed: Option<Hit>,
@@ -183,6 +238,26 @@ pub fn config_changed() {
     }
 }
 
+/// The bar's bottom edge (`from` Bar) or the dock's top edge (`from` Dock)
+/// on `monitor` moved to `edge`, because its size setting changed: an open
+/// flyout that opened from it moves along, so it keeps touching it.
+pub fn edge_moved(from: From, monitor: RECT, edge: i32) {
+    window::with_state(&FLYOUT, |f| {
+        let inside = |r: &RECT| r.left >= monitor.left && r.left < monitor.right && r.top >= monitor.top && r.top < monitor.bottom;
+        if f.from != from || !f.popup.visible() || !inside(&f.anchor) {
+            return;
+        }
+        match from {
+            From::Bar => f.anchor.bottom = edge,
+            From::Dock => {
+                f.anchor.top = edge;
+                f.anchor.bottom = edge;
+            }
+        }
+        f.place();
+    });
+}
+
 fn ensure_created() -> Result<()> {
     if FLYOUT.with(|c| c.borrow().is_some()) {
         return Ok(());
@@ -200,7 +275,7 @@ fn ensure_created() -> Result<()> {
         from: From::Bar,
         scroll: Scroll::default(),
         hits: Vec::new(),
-        slider: SliderPlace::default(),
+        sliders: Vec::new(),
         thumb: None,
         hover: None,
         pressed: None,
@@ -347,7 +422,7 @@ impl Flyout {
             self.tracking_leave = true;
         }
         match self.drag {
-            Some(Drag::Opacity(place)) => self.set_opacity(place.value_at(x)),
+            Some(Drag::Slider(level, place)) => self.set_level(level, place.value_at(x)),
             Some(Drag::Thumb(start_y, start_offset)) => {
                 if let Some(t) = self.thumb {
                     let (_, track_h) = self.thumb_track();
@@ -367,12 +442,13 @@ impl Flyout {
         let hit = self.hit_at(x, y);
         self.pressed = hit;
         match hit {
-            Some(Hit::Opacity) => {
-                self.drag = Some(Drag::Opacity(self.slider));
+            Some(Hit::Slider(level)) => {
+                let Some(&(_, place)) = self.sliders.iter().find(|(l, _)| *l == level) else { return };
+                self.drag = Some(Drag::Slider(level, place));
                 unsafe {
                     SetCapture(self.popup.hwnd);
                 }
-                self.set_opacity(self.slider.value_at(x));
+                self.set_level(level, place.value_at(x));
             }
             Some(Hit::Thumb) => {
                 self.drag = Some(Drag::Thumb(y, self.scroll.offset));
@@ -419,11 +495,14 @@ impl Flyout {
         self.popup.invalidate();
     }
 
-    fn set_opacity(&mut self, value: f32) {
-        let pct = ((value * 100.0 / OPACITY_STEP as f32).round() as u32 * OPACITY_STEP).min(100);
-        if pct != self.config.bar_opacity {
-            self.apply(|c| c.bar_opacity = pct);
-            self.popup.set_opacity(pct);
+    /// A slider moved to `fraction` (0..1) of its track.
+    fn set_level(&mut self, level: Level, fraction: f32) {
+        let v = level.value_at(fraction);
+        if v != level.get(&self.config) {
+            self.apply(|c| level.set(c, v));
+            if level == Level::Opacity {
+                self.popup.set_opacity(v);
+            }
         }
     }
 
@@ -487,7 +566,7 @@ impl Flyout {
                     ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL);
                 }
             }
-            Hit::Opacity | Hit::Thumb => {}
+            Hit::Slider(_) | Hit::Thumb => {}
         }
     }
 
@@ -522,6 +601,7 @@ impl Flyout {
         // the tabs are painted over anything scrolled up beneath them.
         let body_top = pad + TAB_H * s + 12.0 * s;
         let mut body_items = Vec::new();
+        self.sliders.clear();
         let mut body = Body { s, x: pad, w: inner, y: body_top - self.scroll.offset, items: &mut body_items, hits: &mut hits };
         match self.tab {
             Tab::Bar => self.bar_tab(&mut body)?,
@@ -572,22 +652,8 @@ impl Flyout {
     }
 
     fn bar_tab(&mut self, b: &mut Body) -> Result<()> {
-        let s = b.s;
-        // Opacity: label and value, then the slider across the row.
-        let opacity = self.config.bar_opacity;
-        let r = R::new(b.x, b.y, b.w, 64.0 * s);
-        let hovered = self.hover == Some(Hit::Opacity) || matches!(self.drag, Some(Drag::Opacity(_)));
-        b.items.push(Item::Rect(r, 6.0 * s, if hovered { ROW_HOVER } else { FAINT }));
-        let label = self.popup.gfx.text("Opacity", &self.fonts.text, 28.0 * s)?;
-        b.items.push(Item::Text(label, r.x + 12.0 * s, r.y + 4.0 * s, FG));
-        let value = self.popup.gfx.text(&format!("{opacity}%"), &self.fonts.text, 28.0 * s)?;
-        let vx = r.x + r.w - 12.0 * s - value.width;
-        b.items.push(Item::Text(value, vx, r.y + 4.0 * s, DIM));
-        let look = Look { hovered, ..self.look(Hit::Opacity, true) };
-        self.slider = controls::slider(b.items, r.x + 22.0 * s, r.y + 44.0 * s, r.w - 44.0 * s, s, opacity as f32 / 100.0, look);
-        b.hits.push((self.slider.hit, Hit::Opacity));
-        b.y += r.h + GAP * s;
-
+        self.slider_row(b, "Opacity", Level::Opacity, true)?;
+        self.slider_row(b, "Height", Level::BarHeight, true)?;
         self.switch_row(b, "Blur behind the bar", "Also the dock and these dropdowns", Switch::Blur, self.config.bar_blur, true)?;
 
         b.heading(&self.popup.gfx, &self.fonts, "Show the bar")?;
@@ -606,6 +672,7 @@ impl Flyout {
         let on = self.config.dock_enabled;
         self.switch_row(b, "Show the dock", "Pinned and running apps", Switch::Dock, on, true)?;
         self.switch_row(b, "Start button", "At the left end of the dock", Switch::DockStart, self.config.dock_start, on)?;
+        self.slider_row(b, "Icon size", Level::DockIconSize, on)?;
         b.heading(&self.popup.gfx, &self.fonts, "Show the dock")?;
         let mode = self.config.dock_mode;
         for (m, label) in [
@@ -662,6 +729,36 @@ impl Flyout {
         Ok(())
     }
 
+    /// A row with a label and the value on top, and a slider across it.
+    fn slider_row(&mut self, b: &mut Body, label: &str, level: Level, enabled: bool) -> Result<()> {
+        let s = b.s;
+        let v = level.get(&self.config);
+        let hit = Hit::Slider(level);
+        let r = R::new(b.x, b.y, b.w, 64.0 * s);
+        let dragged = matches!(self.drag, Some(Drag::Slider(l, _)) if l == level);
+        let look = Look { hovered: enabled && (self.hover == Some(hit) || dragged), ..self.look(hit, enabled) };
+        b.items.push(Item::Rect(r, 6.0 * s, if look.hovered { ROW_HOVER } else { FAINT }));
+        let (fg, dim) = if enabled { (FG, DIM) } else { (DISABLED_TEXT, DISABLED_TEXT) };
+        let label = self.popup.gfx.text(label, &self.fonts.text, 28.0 * s)?;
+        b.items.push(Item::Text(label, r.x + 12.0 * s, r.y + 4.0 * s, fg));
+        let value = match level {
+            Level::Opacity => format!("{v}%"),
+            Level::BarHeight if v == DEFAULT_BAR_HEIGHT => format!("{v} px (default)"),
+            Level::DockIconSize if v == DEFAULT_DOCK_ICON_SIZE => format!("{v} px (default)"),
+            _ => format!("{v} px"),
+        };
+        let value = self.popup.gfx.text(&value, &self.fonts.text, 28.0 * s)?;
+        let vx = r.x + r.w - 12.0 * s - value.width;
+        b.items.push(Item::Text(value, vx, r.y + 4.0 * s, dim));
+        let place = controls::slider(b.items, r.x + 22.0 * s, r.y + 44.0 * s, r.w - 44.0 * s, s, level.fraction(v), look);
+        if enabled {
+            self.sliders.push((level, place));
+            b.hits.push((place.hit, hit));
+        }
+        b.y += r.h + GAP * s;
+        Ok(())
+    }
+
     /// One choice of several: a round button and a label.
     fn choice(&mut self, b: &mut Body, label: &str, hit: Hit, selected: bool, enabled: bool) -> Result<()> {
         let s = b.s;
@@ -714,5 +811,30 @@ impl Body<'_> {
         self.items.push(Item::Text(t, self.x + 2.0 * s, self.y, DIM));
         self.y += 28.0 * s;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sliders_land_on_whole_steps_in_range() {
+        assert_eq!(Level::Opacity.value_at(0.0), 0);
+        assert_eq!(Level::Opacity.value_at(0.62), 60);
+        assert_eq!(Level::Opacity.value_at(1.0), 100);
+        for level in [Level::BarHeight, Level::DockIconSize] {
+            let (range, step) = level.range();
+            assert_eq!(level.value_at(-1.0), *range.start());
+            assert_eq!(level.value_at(2.0), *range.end());
+            for i in 0..=100 {
+                let v = level.value_at(i as f32 / 100.0);
+                assert!(range.contains(&v) && (v - range.start()) % step == 0, "{level:?} {v}");
+            }
+        }
+        // The defaults are reachable, and a value maps back to itself.
+        for (level, v) in [(Level::BarHeight, DEFAULT_BAR_HEIGHT), (Level::DockIconSize, DEFAULT_DOCK_ICON_SIZE)] {
+            assert_eq!(level.value_at(level.fraction(v)), v);
+        }
     }
 }

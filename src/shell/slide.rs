@@ -142,6 +142,14 @@ impl Slide {
         self.offset = if hidden { hidden_offset } else { 0.0 };
     }
 
+    /// The window changed size: keep a fully hidden window fully hidden
+    /// (a taller one would otherwise peek out at the screen edge).
+    pub fn resized(&mut self, hidden_offset: f32) {
+        if self.hidden && !self.animating {
+            self.offset = hidden_offset;
+        }
+    }
+
     fn start_pacer(&self) {
         let id = self.pacer.run.fetch_add(1, Ordering::AcqRel) + 1;
         self.pacer.pending.store(false, Ordering::Release);

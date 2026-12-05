@@ -45,7 +45,9 @@ const WM_ICON_READY: u32 = WM_APP + 0x31; // the icon loader finished one
 const WM_CONFIG_CHANGED: u32 = WM_APP + 0x33; // the bar's look settings changed
 const POLL_MS: u32 = 100;
 
-const ICON: f32 = 30.0; // logical pixels
+// The dock's look at its design size (logical pixels); all of it is scaled
+// to the `dock_icon_size` setting, which replaces ICON.
+const ICON: f32 = 30.0;
 const SLOT: f32 = 42.0;
 const PAD: f32 = 6.0;
 const SEP: f32 = 17.0; // room for the divider between pinned and other apps
@@ -95,6 +97,10 @@ struct Dock {
     opacity: f32,
     accent: Color,
     dpi: u32,
+    /// The `dock_icon_size` setting.
+    icon_size: u32,
+    /// The scale the letter font and icon bitmaps were made for.
+    made_for_scale: f32,
     monitor: RECT,
     width: i32,
     height: i32,
@@ -173,6 +179,8 @@ fn create_inner(config: &Config) -> Result<()> {
         opacity: dock_opacity(config.bar_opacity),
         accent: ui::accent(),
         dpi: 0,
+        icon_size: config.dock_icon_size,
+        made_for_scale: 0.0,
         monitor: RECT::default(),
         width: 0,
         height: 0,
@@ -226,8 +234,15 @@ pub fn config_changed() {
 }
 
 impl Dock {
+    /// How much bigger than its design size the dock is drawn: the display
+    /// scale times the `dock_icon_size` setting.
     fn scale(&self) -> f32 {
-        self.dpi.max(96) as f32 / 96.0
+        self.dpi.max(96) as f32 / 96.0 * self.icon_size as f32 / ICON
+    }
+
+    /// The icons' size in device pixels.
+    fn icon_px(&self) -> f32 {
+        (ICON * self.scale()).round()
     }
 
     fn hidden_offset(&self) -> f32 {
@@ -280,6 +295,12 @@ impl Dock {
                     self.mode = c.dock_mode;
                     if c.dock_start != self.start_button {
                         self.show_start_button(c.dock_start);
+                    }
+                    if c.dock_icon_size != self.icon_size {
+                        self.icon_size = c.dock_icon_size;
+                        self.reposition();
+                        let settings = crate::flyouts::settings::From::Dock;
+                        crate::flyouts::settings::edge_moved(settings, self.monitor, self.base_y);
                     }
                     self.invalidate();
                 }
@@ -429,20 +450,30 @@ impl Dock {
     fn reposition(&mut self) {
         let hmon = unsafe { MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY) };
         let m = window::monitor_info(hmon).unwrap_or_default();
-        if m.dpi != self.dpi && m.dpi > 0 {
+        if m.dpi > 0 {
             self.dpi = m.dpi;
-            if let Ok(f) = self.gfx.text_format(TEXT_FONT, 13.0 * self.scale(), 600) {
+        }
+        let s = self.scale();
+        if s != self.made_for_scale {
+            if let Ok(f) = self.gfx.text_format(TEXT_FONT, 13.0 * s, 600) {
                 self.letter_font = f;
             }
-            self.bitmaps.clear(); // icon size changed
+            // Icons of the old size: drop them rather than keep every size
+            // passed through while the setting's slider was dragged.
+            let current = format!("{}|", self.icon_px() as i32);
+            let keep = |k: &String| k.starts_with(&current);
+            self.bitmaps.retain(|k, _| keep(k));
+            self.icon_pixels.retain(|k, _| keep(k));
+            self.icon_misses.retain(|k, _| keep(k));
+            self.made_for_scale = s;
         }
         self.monitor = m.rect;
-        let s = self.scale();
         self.width = self.layout_width().round() as i32;
         self.height = ((SLOT + 2.0 * PAD) * s).round() as i32;
         let mw = self.monitor.right - self.monitor.left;
         self.base_x = self.monitor.left + (mw - self.width) / 2;
         self.base_y = self.monitor.bottom - self.height - (MARGIN * s).round() as i32;
+        self.slide.resized(self.hidden_offset());
         self.gfx.resize(self.width as u32, self.height as u32);
         self.apply_offset();
         self.invalidate();
@@ -680,7 +711,7 @@ impl Dock {
         frame.round_rect(0.0, 0.0, self.width as f32, self.height as f32, 0.0, panel_bg(self.opacity));
 
         let fg = unsafe { GetForegroundWindow() };
-        let icon_px = (ICON * s).round();
+        let icon_px = self.icon_px();
         let mut slots = Vec::with_capacity(self.items.len());
         let mut x = PAD * s;
         let y = PAD * s;
@@ -797,8 +828,12 @@ impl Dock {
         if done.is_empty() {
             return;
         }
+        let current = format!("{}|", self.icon_px() as i32);
         for loaded in done {
             self.icons_pending.remove(&loaded.key);
+            if !loaded.key.starts_with(&current) {
+                continue; // asked for before the icon size changed
+            }
             match loaded.pixels {
                 Some(pixels) => {
                     self.icon_misses.remove(&loaded.key);
