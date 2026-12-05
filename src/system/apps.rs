@@ -722,8 +722,15 @@ fn window_title(hwnd: HWND) -> String {
 }
 
 /// Is a fullscreen app (game, video) in front on the monitor `m`?
+///
+/// A maximized window with a title bar or resizable frame isn't: with the
+/// Windows taskbar hidden it also covers the whole monitor (its invisible
+/// borders even reach past it), and treating it as fullscreen kept the
+/// auto-hidden bar and dock from showing over it.
 pub fn fullscreen_on(m: &RECT) -> bool {
-    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowRect};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowLongW, GetWindowRect, IsZoomed, GWL_STYLE, WS_CAPTION, WS_THICKFRAME,
+    };
     unsafe {
         let fg = GetForegroundWindow();
         if fg.is_invalid() {
@@ -734,6 +741,12 @@ pub fn fullscreen_on(m: &RECT) -> bool {
         }
         if matches!(class_name(fg).as_str(), "Progman" | "WorkerW") {
             return false;
+        }
+        if IsZoomed(fg).as_bool() {
+            let style = GetWindowLongW(fg, GWL_STYLE) as u32;
+            if style & WS_CAPTION.0 == WS_CAPTION.0 || style & WS_THICKFRAME.0 != 0 {
+                return false;
+            }
         }
         let mut r = RECT::default();
         if GetWindowRect(fg, &mut r).is_err() {

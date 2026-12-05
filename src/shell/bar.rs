@@ -64,8 +64,6 @@ const TIMER_TASKBAR: usize = 2; // keep the native taskbar hidden
 const TIMER_REBUILD: usize = 3; // monitors changed (debounced)
 const TIMER_POLL: usize = 4; // 100 ms: auto-hide (mouse at top edge, windows covering)
 const TIMER_ANIM: usize = 5; // ~60 fps while sliding in or out
-/// How long after an Explorer restart to keep checking the reserved strip.
-const STRIP_CHECK_SECS: u64 = 30;
 const MENU_QUIT: usize = 1;
 const MENU_BLUR: usize = 2;
 const MENU_AUTOSTART: usize = 3;
@@ -128,9 +126,6 @@ struct Bar {
     height: i32,
     taskbar_created: u32,
     ticks: u64,
-    /// Check the reserved strip on each tick until `ticks` reaches this
-    /// (set to 30 s after each Explorer restart).
-    strip_check_until: u64,
     /// Set while the bar's reserved strip is missing, so it's logged once.
     strip_lost: bool,
     memory: Memory,
@@ -179,7 +174,10 @@ pub fn run(open_settings: bool) -> Result<()> {
         // Quitting: remove the dock and every bar (each unregisters its screen space).
         dock::destroy();
         let bars: Vec<Bar> = BARS.with(|b| std::mem::take(&mut *b.borrow_mut()));
-        for bar in bars {
+        for mut bar in bars {
+            if bar.config.bar_mode == DockMode::Always {
+                bar.give_back_strip();
+            }
             let _ = DestroyWindow(bar.hwnd);
         }
     }
@@ -205,7 +203,10 @@ fn rebuild_bars(first: bool) {
     // Take the old bars out first: destroying a window sends it messages,
     // which must not find the list borrowed.
     let old: Vec<Bar> = BARS.with(|b| std::mem::take(&mut *b.borrow_mut()));
-    for bar in old {
+    for mut bar in old {
+        if bar.config.bar_mode == DockMode::Always {
+            bar.give_back_strip();
+        }
         unsafe {
             let _ = DestroyWindow(bar.hwnd);
         }
@@ -321,7 +322,6 @@ impl Bar {
             height: 0,
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             ticks: 0,
-            strip_check_until: 0,
             strip_lost: false,
             memory: sysinfo::memory(),
             network: sysinfo::network(),
@@ -410,12 +410,18 @@ impl Bar {
                 window::invalidate(self.hwnd);
                 Some(LRESULT(0))
             }
+            // Only an always-shown bar is an app bar, so only it tells Explorer
+            // when it is activated or moved.
             WM_ACTIVATE => {
-                appbar::activated(self.hwnd);
+                if self.config.bar_mode == DockMode::Always {
+                    appbar::activated(self.hwnd);
+                }
                 None
             }
             WM_WINDOWPOSCHANGED => {
-                appbar::moved(self.hwnd);
+                if self.config.bar_mode == DockMode::Always {
+                    appbar::moved(self.hwnd);
+                }
                 None
             }
             WM_RBUTTONUP => {
@@ -465,8 +471,6 @@ impl Bar {
                     appbar::register(self.hwnd, WM_APPBAR);
                 }
                 self.reposition();
-                // Explorer can reset the work area a few seconds later.
-                self.strip_check_until = self.ticks + STRIP_CHECK_SECS;
                 Some(LRESULT(0))
             }
             _ => None,
@@ -481,9 +485,7 @@ impl Bar {
             self.clock = clock;
             changed = true;
         }
-        if self.ticks < self.strip_check_until {
-            self.keep_strip_reserved();
-        }
+        self.keep_strip_reserved();
         if self.ticks.is_multiple_of(2) {
             let (memory, network) = shared_readouts();
             // Only redraw when the shown value (one decimal) changes.
@@ -503,22 +505,28 @@ impl Bar {
     }
 
     /// With bar_mode always, put the bar's reserved strip back if Windows lost
-    /// it. Runs each second for STRIP_CHECK_SECS after an Explorer restart:
-    /// Explorer resets the work area a few seconds after TaskbarCreated (after
-    /// we re-registered), which would let maximized windows cover the bar.
+    /// it, or kept less than the bar's height. Runs every second (one monitor
+    /// lookup, no drawing): Explorer resets the work area a few seconds after
+    /// TaskbarCreated, and at other times too (after hiding its own taskbar,
+    /// after sleep), which lets windows go under the bar.
     fn keep_strip_reserved(&mut self) {
-        if self.config.bar_mode != DockMode::Always {
+        if self.config.bar_mode != DockMode::Always || self.height <= 0 {
             return;
         }
         let hmon = unsafe { MonitorFromRect(&self.monitor.rect, MONITOR_DEFAULTTONEAREST) };
         let Some(m) = window::monitor_info(hmon) else { return };
-        if m.work.top > m.rect.top {
+        let reserved = m.work.top - m.rect.top;
+        if reserved >= self.height {
             self.strip_lost = false;
             return;
         }
         if !self.strip_lost {
             self.strip_lost = true;
-            log::write("the bar's screen space was lost; reserving it again");
+            log::write(&format!(
+                "the bar's screen space was lost ({reserved} of {} px reserved); reserving it again",
+                self.height
+            ));
+            appbar::log_next(4);
         }
         appbar::register(self.hwnd, WM_APPBAR);
         self.reposition();
@@ -581,8 +589,22 @@ impl Bar {
 
     // ---- Auto-hide ------------------------------------------------------------
 
+    /// Leaving "always": give back the bar's strip if Explorer left it
+    /// reserved, which it does while its taskbar is hidden. Only if the work
+    /// area still starts where the bar put it.
+    fn give_back_strip(&mut self) {
+        let ours = self.monitor.rect.top + self.height;
+        let hmon = unsafe { MonitorFromRect(&self.monitor.rect, MONITOR_DEFAULTTONEAREST) };
+        let Some(m) = window::monitor_info(hmon) else { return };
+        if self.height > 0 && m.work.top == ours {
+            appbar::set_work_top(m.work, m.rect.top);
+        }
+    }
+
     /// Switch between always-shown (reserves its strip) and auto-hide.
     fn apply_mode(&mut self, old: DockMode) {
+        log::write(&format!("bar visibility: {} -> {}", old.as_str(), self.config.bar_mode.as_str()));
+        appbar::log_next(6);
         unsafe {
             if self.config.bar_mode == DockMode::Always {
                 let _ = KillTimer(self.hwnd, TIMER_POLL);
@@ -592,6 +614,7 @@ impl Bar {
             } else {
                 if old == DockMode::Always {
                     appbar::unregister(self.hwnd);
+                    self.give_back_strip();
                 }
                 SetTimer(self.hwnd, TIMER_POLL, 100, None);
             }
@@ -670,7 +693,22 @@ impl Bar {
 
         let height = (DESIGN_HEIGHT * s).round() as i32;
         let rc = if self.config.bar_mode == DockMode::Always {
-            appbar::reserve_top(self.hwnd, m.rect, height)
+            let logging = appbar::logging();
+            let rc = appbar::reserve_top(self.hwnd, m.rect, height);
+            if let Some(work) = window::monitor_info(hmon).map(|m| m.work) {
+                if logging {
+                    log::write(&format!("appbar: work area right after: {}", appbar::show(&work)));
+                }
+                // Explorer accepted the strip but didn't apply it (it doesn't
+                // while its taskbar is hidden), or kept the strip of a taller
+                // bar: set the work area to end at the bar.
+                let ours_before = m.rect.top + self.height;
+                if work.top < rc.bottom || (work.top > rc.bottom && work.top == ours_before) {
+                    log::write(&format!("bar strip not applied by Explorer; work area now starts at y={}", rc.bottom));
+                    appbar::set_work_top(work, rc.bottom);
+                }
+            }
+            rc
         } else {
             // Auto-hide: float over the top edge without reserving space.
             RECT { left: m.rect.left, top: m.rect.top, right: m.rect.right, bottom: m.rect.top + height }
