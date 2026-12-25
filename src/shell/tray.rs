@@ -80,7 +80,7 @@ struct TrayMessage {
 }
 
 /// One tray icon as the dropdown shows it.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct TrayIcon {
     pub owner: HWND,
     pub uid: u32,
@@ -113,6 +113,15 @@ struct Host {
 
 thread_local! {
     static HOST: RefCell<Option<Host>> = const { RefCell::new(None) };
+}
+
+/// Free our copy of an icon, if there is one.
+fn free(icon: Option<HICON>) {
+    if let Some(icon) = icon {
+        unsafe {
+            let _ = DestroyIcon(icon);
+        }
+    }
 }
 
 fn handle(v: u32) -> *mut core::ffi::c_void {
@@ -154,10 +163,8 @@ pub fn stop() {
     // Also turned off from the settings flyout while betterUI keeps
     // running: free our copies of the icons.
     let host = HOST.with(|h| h.try_borrow_mut().ok().and_then(|mut h| h.take()));
-    for icon in host.iter().flat_map(|h| &h.icons).filter_map(|i| i.icon) {
-        unsafe {
-            let _ = DestroyIcon(icon);
-        }
+    for icon in host.iter().flat_map(|h| &h.icons) {
+        free(icon.icon);
     }
 }
 
@@ -220,11 +227,7 @@ pub fn icons() -> Vec<TrayIcon> {
         host.icons.retain(|i| {
             let alive = unsafe { IsWindow(i.owner).as_bool() };
             if !alive {
-                if let Some(icon) = i.icon {
-                    unsafe {
-                        let _ = DestroyIcon(icon);
-                    }
-                }
+                free(i.icon);
             }
             alive
         });
@@ -361,28 +364,17 @@ fn record(cds: &COPYDATASTRUCT) {
     let nid = data.nid;
 
     let changed = HOST.with(|h| {
-        let Ok(mut g) = h.try_borrow_mut() else { return false };
-        let Some(host) = g.as_mut() else { return false };
+        let mut g = h.try_borrow_mut().ok()?;
+        let host = g.as_mut()?;
         let pos = host.icons.iter().position(|i| i.matches(&nid));
         match message {
             NIM_ADD | NIM_MODIFY => {
                 // A modify for an icon we never saw added is treated as an add.
-                let idx = match pos {
-                    Some(i) => i,
-                    None => {
-                        host.icons.push(TrayIcon {
-                            owner: HWND(handle(nid.hwnd)),
-                            uid: nid.uid,
-                            guid: if nid.flags & NIF_GUID != 0 { Some(nid.guid) } else { None },
-                            callback_message: 0,
-                            version: 0,
-                            icon: None,
-                            tip: String::new(),
-                            hidden: false,
-                        });
-                        host.icons.len() - 1
-                    }
-                };
+                let idx = pos.unwrap_or_else(|| {
+                    let guid = (nid.flags & NIF_GUID != 0).then_some(nid.guid);
+                    host.icons.push(TrayIcon { uid: nid.uid, guid, ..Default::default() });
+                    host.icons.len() - 1
+                });
                 let icon = &mut host.icons[idx];
                 if nid.hwnd != 0 {
                     icon.owner = HWND(handle(nid.hwnd));
@@ -391,11 +383,7 @@ fn record(cds: &COPYDATASTRUCT) {
                     icon.callback_message = nid.callback_message;
                 }
                 if nid.flags & NIF_ICON != 0 {
-                    if let Some(old) = icon.icon.take() {
-                        unsafe {
-                            let _ = DestroyIcon(old);
-                        }
-                    }
+                    free(icon.icon.take());
                     if nid.hicon != 0 {
                         icon.icon = unsafe { CopyIcon(HICON(handle(nid.hicon))).ok() };
                     }
@@ -406,35 +394,19 @@ fn record(cds: &COPYDATASTRUCT) {
                 if nid.flags & NIF_STATE != 0 && nid.state_mask & NIS_HIDDEN != 0 {
                     icon.hidden = nid.state & NIS_HIDDEN != 0;
                 }
-                true
             }
-            NIM_DELETE => {
-                if let Some(i) = pos {
-                    let removed = host.icons.remove(i);
-                    if let Some(icon) = removed.icon {
-                        unsafe {
-                            let _ = DestroyIcon(icon);
-                        }
-                    }
-                    true
-                } else {
-                    false
-                }
-            }
+            NIM_DELETE => free(host.icons.remove(pos?).icon),
             NIM_SETVERSION => {
-                if let Some(i) = pos {
-                    host.icons[i].version = nid.timeout_or_version;
-                }
-                false
+                host.icons[pos?].version = nid.timeout_or_version;
+                return None;
             }
-            _ => false,
+            _ => return None,
         }
+        Some(host.on_change)
     });
-    if changed {
-        let cb = HOST.with(|h| h.try_borrow().ok().and_then(|g| g.as_ref().map(|x| x.on_change)));
-        if let Some(cb) = cb {
-            cb();
-        }
+    // Told once the list is free again, since the dropdown reads it.
+    if let Some(on_change) = changed {
+        on_change();
     }
 }
 

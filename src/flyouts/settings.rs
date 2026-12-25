@@ -31,7 +31,7 @@ use crate::log;
 use crate::shell::dock;
 use crate::ui::controls::{self, Item, Look, Scroll, SliderPlace};
 use crate::ui::render::{Color, Gfx, TEXT_FONT};
-use crate::ui::{self, window, R, DIM, FAINT, FG, HOVER};
+use crate::ui::{self, window, R, DIM, FAINT, FG};
 
 /// config.ini changed (from a right-click menu or this flyout): reload it.
 const WM_CONFIG_CHANGED: u32 = WM_APP + 0x40;
@@ -340,14 +340,12 @@ impl Flyout {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.popup.hwnd;
-                window::paint(hwnd, "settings flyout", || self.paint());
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.popup.hwnd, "settings flyout", || self.paint()),
             m if popup::wants_close(m, wp) => {
                 self.hide();
-                if m == WM_ACTIVATE { None } else { Some(LRESULT(0)) }
+                if m == WM_ACTIVATE {
+                    return None;
+                }
             }
             WM_CONFIG_CHANGED => {
                 if let Some(c) = Config::load_checked() {
@@ -355,42 +353,34 @@ impl Flyout {
                 }
                 self.popup.set_opacity(self.config.bar_opacity);
                 self.popup.invalidate();
-                Some(LRESULT(0))
             }
             WM_MOUSEMOVE => {
                 let (x, y) = window::client_point(lp);
                 self.mouse_move(x, y);
-                Some(LRESULT(0))
             }
             WM_MOUSELEAVE => {
                 self.tracking_leave = false;
                 if self.drag.is_none() {
                     self.set_hover(None);
                 }
-                Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = window::client_point(lp);
                 self.press(x, y);
-                Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
                 let (x, y) = window::client_point(lp);
                 self.release(x, y);
-                Some(LRESULT(0))
             }
-            WM_CAPTURECHANGED => {
-                self.drag = None;
-                Some(LRESULT(0))
-            }
+            WM_CAPTURECHANGED => self.drag = None,
             WM_MOUSEWHEEL => {
                 if self.scroll.by(-window::wheel_notches(wp) * 48.0 * self.scale()) {
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            _ => return None,
         }
+        Some(LRESULT(0))
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
@@ -614,20 +604,10 @@ impl Flyout {
         hits.retain(|(r, _)| r.y + r.h > clip_top);
 
         // Tabs.
-        let tab_h = TAB_H * s;
-        items.push(Item::Rect(R::new(pad, pad, inner, tab_h), 8.0 * s, FAINT));
-        let tab_w = inner / TABS.len() as f32;
-        for (i, (tab, label)) in TABS.iter().enumerate() {
-            let r = R::new(pad + tab_w * i as f32, pad, tab_w, tab_h);
-            let active = self.tab == *tab;
-            if active || self.hover == Some(Hit::Tab(*tab)) {
-                let fill = if active { HOVER } else { FAINT };
-                items.push(Item::Rect(R::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w - 6.0 * s, r.h - 6.0 * s), 6.0 * s, fill));
-            }
-            let t = self.popup.gfx.text_fit(label, &self.fonts.bold, r.w - 8.0 * s, tab_h)?;
-            let x = r.x + (r.w - t.width) / 2.0;
-            items.push(Item::Text(t, x, pad, if active { FG } else { DIM }));
-            hits.push((r, Hit::Tab(*tab)));
+        let area = R::new(pad, pad, inner, TAB_H * s);
+        let hovered = TABS.iter().map(|(t, _)| *t).find(|t| self.hover == Some(Hit::Tab(*t)));
+        for (r, tab) in controls::tabs(&mut items, (&self.popup.gfx, &self.fonts.bold), area, s, &TABS, self.tab, hovered)? {
+            hits.push((r, Hit::Tab(tab)));
         }
 
         // Scrollbar, when the tab is taller than the flyout.

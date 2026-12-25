@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::audio::WM_AUDIO_CHANGED;
 use super::popup::{self, Popup};
-use super::widgets::{self, Item, SliderStyle, Sliders};
+use super::widgets::{Item, Rows, Sliders};
 use crate::log;
 use crate::system::audio::{Audio, Flow, Level};
 use crate::system::bluetooth::{self, BtDevice};
@@ -411,7 +411,7 @@ impl Panel {
     }
 
     fn mouse_down(&mut self, x: f32, y: f32) {
-        let Some(hit) = self.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h) else {
+        let Some(&(area, hit)) = self.hits.iter().find(|(r, _)| r.contains(x, y)) else {
             return;
         };
         match hit {
@@ -448,7 +448,7 @@ impl Panel {
                 self.popup.invalidate();
             }
             Hit::Slider(id) => {
-                self.sliders.grab(self.popup.hwnd, id);
+                self.sliders.grab(self.popup.hwnd, id, area, self.scale());
                 self.drag_to(x);
             }
         }
@@ -462,16 +462,28 @@ impl Panel {
     }
 
     fn layout(&mut self) -> Result<(Vec<Item>, f32)> {
-        let mut items = Vec::new();
-        let mut hits = Vec::new();
-        let mut tracks = Vec::new();
-        let h = match self.kind {
-            Kind::Bluetooth => self.layout_bluetooth(&mut items, &mut hits)?,
-            Kind::ControlCenter => self.layout_control_center(&mut items, &mut hits, &mut tracks)?,
+        let s = self.scale();
+        let mut b = Rows {
+            gfx: &self.popup.gfx,
+            icon_font: &self.fonts.icon,
+            text_font: &self.fonts.text,
+            accent: self.accent,
+            s,
+            width: self.width_for() * s,
+            y: 14.0 * s,
+            items: Vec::new(),
+            hits: Vec::new(),
         };
+        match self.kind {
+            Kind::Bluetooth => self.layout_bluetooth(&mut b)?,
+            Kind::ControlCenter => {
+                self.tiles(&mut b)?;
+                self.slider_rows(&mut b)?;
+            }
+        }
+        let Rows { items, hits, y, .. } = b;
         self.hits = hits;
-        self.sliders.set_tracks(tracks);
-        Ok((items, h))
+        Ok((items, y))
     }
 
     fn state_text(&self, state: Option<bool>) -> &'static str {
@@ -498,22 +510,18 @@ impl Panel {
         }
     }
 
-    fn layout_bluetooth(&self, items: &mut Vec<Item>, hits: &mut Vec<(R, Hit)>) -> Result<f32> {
+    fn layout_bluetooth(&self, b: &mut Rows<Hit>) -> Result<()> {
         let s = self.scale();
-        let gfx = &self.popup.gfx;
-        let w = self.width_for() * s;
-        let pad = 14.0 * s;
-        let inner = w - 2.0 * pad;
-        let mut y = pad;
+        let (gfx, pad, inner) = (b.gfx, b.pad(), b.inner());
 
         // Header: title + switch
-        items.push(Item::Text(gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?, pad, y, FG));
+        b.items.push(Item::Text(gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?, pad, b.y, FG));
         if self.radios.bluetooth.is_some() {
-            let sx = w - pad - 40.0 * s;
-            self.switch(items, sx, y + 4.0 * s, self.radios.bluetooth == Some(true));
-            hits.push((R::new(sx - 6.0 * s, y, 52.0 * s, 28.0 * s), Hit::BluetoothSwitch));
+            let sx = b.width - pad - 40.0 * s;
+            self.switch(&mut b.items, sx, b.y + 4.0 * s, self.radios.bluetooth == Some(true));
+            b.hits.push((R::new(sx - 6.0 * s, b.y, 52.0 * s, 28.0 * s), Hit::BluetoothSwitch));
         }
-        y += 36.0 * s;
+        b.y += 36.0 * s;
 
         let message = match self.radios.bluetooth {
             _ if !self.loaded => Some("Loading…"),
@@ -523,119 +531,92 @@ impl Panel {
             Some(true) => None,
         };
         if let Some(m) = message {
-            items.push(Item::Text(gfx.text(m, &self.fonts.text, 32.0 * s)?, pad, y, DIM));
-            y += 36.0 * s;
+            b.items.push(Item::Text(gfx.text(m, &self.fonts.text, 32.0 * s)?, pad, b.y, DIM));
+            b.y += 36.0 * s;
         } else {
             for dev in self.devices.iter().take(MAX_DEVICES) {
-                let row = R::new(pad, y, inner, 40.0 * s);
+                let row = R::new(pad, b.y, inner, 40.0 * s);
                 if dev.connected {
-                    items.push(Item::Rect(row, 6.0 * s, FAINT));
+                    b.items.push(Item::Rect(row, 6.0 * s, FAINT));
                 }
                 let icon = gfx.text(ICON_BLUETOOTH, &self.fonts.icon, row.h)?;
-                items.push(Item::Text(icon, row.x + 10.0 * s, row.y, if dev.connected { self.accent } else { DIM }));
+                b.items.push(Item::Text(icon, row.x + 10.0 * s, row.y, if dev.connected { self.accent } else { DIM }));
                 let status = gfx.text(if dev.connected { "Connected" } else { "Not connected" }, &self.fonts.small, row.h)?;
                 let status_x = row.x + row.w - 10.0 * s - status.width;
                 let name_x = row.x + 40.0 * s;
                 let name = gfx.text_fit(&dev.name, &self.fonts.text, status_x - name_x - 10.0 * s, row.h)?;
-                items.push(Item::Text(name, name_x, row.y, if dev.connected { FG } else { DIM }));
-                items.push(Item::Text(status, status_x, row.y, DIM));
-                y += 42.0 * s;
+                b.items.push(Item::Text(name, name_x, row.y, if dev.connected { FG } else { DIM }));
+                b.items.push(Item::Text(status, status_x, row.y, DIM));
+                b.y += 42.0 * s;
             }
         }
 
         // Footer link
-        y += 4.0 * s;
-        items.push(Item::Rect(R::new(pad, y, inner, 1.0 * s), 0.0, FAINT));
-        y += 6.0 * s;
-        let row = R::new(pad, y, inner, 34.0 * s);
-        items.push(Item::Text(gfx.text("Bluetooth settings", &self.fonts.text, row.h)?, row.x + 10.0 * s, row.y, FG));
+        b.y += 4.0 * s;
+        b.items.push(Item::Rect(R::new(pad, b.y, inner, 1.0 * s), 0.0, FAINT));
+        b.y += 6.0 * s;
+        let row = R::new(pad, b.y, inner, 34.0 * s);
+        b.items.push(Item::Text(gfx.text("Bluetooth settings", &self.fonts.text, row.h)?, row.x + 10.0 * s, row.y, FG));
         let chev = gfx.text(ICON_CHEVRON, &self.fonts.icon_small, row.h)?;
         let cx = row.x + row.w - 10.0 * s - chev.width;
-        items.push(Item::Text(chev, cx, row.y, DIM));
-        hits.push((row, Hit::Link("ms-settings:bluetooth")));
-        y += row.h + pad - 4.0 * s;
-        Ok(y)
+        b.items.push(Item::Text(chev, cx, row.y, DIM));
+        b.hits.push((row, Hit::Link("ms-settings:bluetooth")));
+        b.y += row.h + pad - 4.0 * s;
+        Ok(())
     }
 
-    fn layout_control_center(
-        &self,
-        items: &mut Vec<Item>,
-        hits: &mut Vec<(R, Hit)>,
-        tracks: &mut Vec<(SliderId, f32, f32)>,
-    ) -> Result<f32> {
-        let s = self.scale();
-        let gfx = &self.popup.gfx;
-        let w = self.width_for() * s;
-        let pad = 14.0 * s;
-        let inner = w - 2.0 * pad;
-        let mut y = pad;
-
-        // Tiles
+    /// The control center's Wi-Fi, Bluetooth and Settings tiles.
+    fn tiles(&self, b: &mut Rows<Hit>) -> Result<()> {
+        let s = b.s;
         let gap = 8.0 * s;
-        let tile_w = (inner - 2.0 * gap) / 3.0;
+        let tile_w = (b.inner() - 2.0 * gap) / 3.0;
         let tile_h = 76.0 * s;
-        let tiles: [(&str, &str, Option<bool>, Hit, bool); 3] = [
-            (ICON_WIFI, "Wi-Fi", self.radios.wifi, Hit::WifiTile, true),
-            (ICON_BLUETOOTH, "Bluetooth", self.radios.bluetooth, Hit::BluetoothTile, true),
-            (ICON_SETTINGS, "Settings", None, Hit::SettingsTile, false),
+        let (wifi, bluetooth) = (self.radios.wifi, self.radios.bluetooth);
+        let tiles = [
+            (ICON_WIFI, "Wi-Fi", self.state_text(wifi), wifi == Some(true), Hit::WifiTile),
+            (ICON_BLUETOOTH, "Bluetooth", self.state_text(bluetooth), bluetooth == Some(true), Hit::BluetoothTile),
+            (ICON_SETTINGS, "Settings", "Open", false, Hit::SettingsTile),
         ];
-        for (i, (icon, label, state, hit, is_radio)) in tiles.iter().enumerate() {
-            let r = R::new(pad + i as f32 * (tile_w + gap), y, tile_w, tile_h);
-            let on = *is_radio && *state == Some(true);
+        for (i, (icon, label, state, on, hit)) in tiles.into_iter().enumerate() {
+            let r = R::new(b.pad() + i as f32 * (tile_w + gap), b.y, tile_w, tile_h);
             let (bg, fg, sub) = if on {
                 (self.accent, Color(0.05, 0.05, 0.07, 1.0), Color(0.05, 0.05, 0.07, 0.75))
             } else {
                 (FAINT, FG, DIM)
             };
-            items.push(Item::Rect(r, 8.0 * s, bg));
-            let ic = gfx.text(icon, &self.fonts.icon, 24.0 * s)?;
-            items.push(Item::Text(ic, r.x + 12.0 * s, r.y + 10.0 * s, fg));
-            let lt = gfx.text_fit(label, &self.fonts.text, r.w - 20.0 * s, 18.0 * s)?;
-            items.push(Item::Text(lt, r.x + 12.0 * s, r.y + 38.0 * s, fg));
-            let st = if *is_radio { self.state_text(*state) } else { "Open" };
-            let stt = gfx.text_fit(st, &self.fonts.small, r.w - 20.0 * s, 16.0 * s)?;
-            items.push(Item::Text(stt, r.x + 12.0 * s, r.y + 55.0 * s, sub));
-            hits.push((r, *hit));
+            b.items.push(Item::Rect(r, 8.0 * s, bg));
+            let icon = b.gfx.text(icon, &self.fonts.icon, 24.0 * s)?;
+            b.items.push(Item::Text(icon, r.x + 12.0 * s, r.y + 10.0 * s, fg));
+            let label = b.gfx.text_fit(label, &self.fonts.text, r.w - 20.0 * s, 18.0 * s)?;
+            b.items.push(Item::Text(label, r.x + 12.0 * s, r.y + 38.0 * s, fg));
+            let state = b.gfx.text_fit(state, &self.fonts.small, r.w - 20.0 * s, 16.0 * s)?;
+            b.items.push(Item::Text(state, r.x + 12.0 * s, r.y + 55.0 * s, sub));
+            b.hits.push((r, hit));
         }
-        y += tile_h + 14.0 * s;
+        b.y += tile_h + 14.0 * s;
+        Ok(())
+    }
 
-        // Sliders: a title, then [icon] [=====o-----] [ 42 ]
-        let style = SliderStyle {
-            gfx,
-            icon_font: &self.fonts.icon,
-            text_font: &self.fonts.text,
-            accent: self.accent,
-            scale: s,
-            pad,
-            width: w,
-        };
-        let mut slider = |items: &mut Vec<Item>, id: SliderId, title: &str, glyph: &str, value: f32, muted: bool, y: &mut f32| -> Result<()> {
-            let t = gfx.text(title, &self.fonts.small, 18.0 * s)?;
-            items.push(Item::Text(t, pad, *y, DIM));
-            *y += 20.0 * s;
-            let sl = widgets::slider(&style, items, *y, glyph, value, muted)?;
-            if id == SliderId::Volume {
-                hits.push((sl.button, Hit::Mute));
-            }
-            hits.push((sl.track_hit, Hit::Slider(id)));
-            tracks.push((id, sl.track_x, sl.track_w));
-            *y += 32.0 * s + 12.0 * s;
-            Ok(())
-        };
-
-        if let Some(b) = self.brightness {
-            slider(items, SliderId::Brightness, "Brightness", ICON_BRIGHTNESS, b, false, &mut y)?;
+    /// The control center's brightness and volume sliders, each under its name.
+    fn slider_rows(&self, b: &mut Rows<Hit>) -> Result<()> {
+        let s = b.s;
+        if let Some(v) = self.brightness {
+            b.line("Brightness", &self.fonts.small, 18.0, DIM)?;
+            b.slider(ICON_BRIGHTNESS, v, false, None, Hit::Slider(SliderId::Brightness))?;
+            b.y += 44.0 * s;
         }
-        match self.volume {
-            Some(l) => slider(items, SliderId::Volume, "Volume", ui::volume_glyph(l.volume, l.muted), l.volume, l.muted, &mut y)?,
-            None => {
-                let t = gfx.text("No audio output device", &self.fonts.text, 28.0 * s)?;
-                items.push(Item::Text(t, pad, y, DIM));
-                y += 34.0 * s;
-            }
+        if let Some(l) = self.volume {
+            b.line("Volume", &self.fonts.small, 18.0, DIM)?;
+            let glyph = ui::volume_glyph(l.volume, l.muted);
+            b.slider(glyph, l.volume, l.muted, Some(Hit::Mute), Hit::Slider(SliderId::Volume))?;
+            b.y += 44.0 * s;
+        } else {
+            let t = b.gfx.text("No audio output device", &self.fonts.text, 28.0 * s)?;
+            b.items.push(Item::Text(t, b.pad(), b.y, DIM));
+            b.y += 34.0 * s;
         }
-        y += pad - 12.0 * s;
-        Ok(y)
+        b.y += b.pad() - 12.0 * s;
+        Ok(())
     }
 
     fn paint(&mut self) -> Result<()> {

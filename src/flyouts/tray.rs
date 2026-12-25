@@ -144,14 +144,12 @@ impl TrayFlyout {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.popup.hwnd;
-                window::paint(hwnd, "tray", || self.paint());
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.popup.hwnd, "tray", || self.paint()),
             m if popup::wants_close(m, wp) => {
                 self.popup.hide();
-                if m == WM_ACTIVATE { None } else { Some(LRESULT(0)) }
+                if m == WM_ACTIVATE {
+                    return None;
+                }
             }
             WM_TRAY_CHANGED => {
                 if self.popup.visible() {
@@ -160,7 +158,6 @@ impl TrayFlyout {
                     self.popup.resize(w, h);
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_MOUSEMOVE => {
                 let (x, y) = window::client_point(lp);
@@ -169,7 +166,6 @@ impl TrayFlyout {
                     self.hovered = hovered;
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_LBUTTONUP | WM_RBUTTONUP => {
                 let (x, y) = window::client_point(lp);
@@ -185,10 +181,10 @@ impl TrayFlyout {
                         tray::click(&icon, msg == WM_RBUTTONUP, pt.x, pt.y);
                     }
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            _ => return None,
         }
+        Some(LRESULT(0))
     }
 
     fn paint(&mut self) -> Result<()> {
