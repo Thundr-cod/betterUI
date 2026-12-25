@@ -36,9 +36,11 @@ pub fn start_detached(pid: u32) {
 /// didn't.
 pub fn watch(pid: u32) {
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return };
-        WaitForSingleObject(process, INFINITE);
-        let _ = CloseHandle(process);
+        // Can't be opened: it has already ended, so go straight to the check.
+        if let Ok(process) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            WaitForSingleObject(process, INFINITE);
+            let _ = CloseHandle(process);
+        }
     }
     if !crate::shell::taskbar::hidden_by_us() || crate::shell::taskbar::another_instance_running() {
         return;

@@ -120,7 +120,8 @@ impl Config {
                 continue;
             }
             let Some((key, value)) = line.split_once('=') else { continue };
-            let value = value.trim();
+            let value = value.trim().to_ascii_lowercase();
+            let value = value.as_str();
             match key.trim() {
                 "bar_opacity" => {
                     if let Ok(v) = value.trim_end_matches('%').parse::<u32>() {
@@ -230,5 +231,11 @@ mod tests {
         let c = Config::parse("bar_height = 36px\ndock_icon_size = -5\n");
         assert_eq!((c.bar_height, c.dock_icon_size), (36, DEFAULT_DOCK_ICON_SIZE));
         assert!(BAR_HEIGHTS.contains(&DEFAULT_BAR_HEIGHT) && DOCK_ICON_SIZES.contains(&DEFAULT_DOCK_ICON_SIZE));
+    }
+
+    #[test]
+    fn hand_edited_values_can_be_in_any_case() {
+        let c = Config::parse("bar_blur = True\ndock_enabled = OFF\ndock_mode = AutoHide\nbar_height = 36PX\n");
+        assert_eq!((c.bar_blur, c.dock_enabled, c.dock_mode, c.bar_height), (true, false, DockMode::AutoHide, 36));
     }
 }

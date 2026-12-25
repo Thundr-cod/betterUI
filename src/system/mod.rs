@@ -10,6 +10,11 @@ pub mod procinfo;
 pub mod radios;
 pub mod sysinfo;
 
+/// The Windows folder, usually `C:\Windows`.
+pub fn windows_dir() -> String {
+    std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string())
+}
+
 /// The text in a UTF-16 buffer Windows filled, up to its first null.
 pub fn wide_str(buf: &[u16]) -> String {
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());

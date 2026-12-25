@@ -122,6 +122,8 @@ pub fn toggle(kind: Kind, anchor: RECT, notify: HWND, bar_opacity: u32) {
         return;
     }
     window::with_state(&PANEL, |p| {
+        // The bar that opened it now: bars are remade when monitors change.
+        p.notify = notify;
         if p.popup.visible() && p.kind == kind {
             p.hide();
         } else {
@@ -299,7 +301,7 @@ impl Panel {
             }
             WM_TIMER => {
                 if !self.sliders.dragging() {
-                    self.volume =self.audio.as_ref().and_then(|a| a.level(Flow::Output));
+                    self.volume = self.audio.as_ref().and_then(|a| a.level(Flow::Output));
                     self.fetch(false);
                     self.popup.invalidate();
                 }

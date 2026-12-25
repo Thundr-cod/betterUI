@@ -45,13 +45,17 @@ fn current_command() -> Option<String> {
     Some(format!("\"{}\"", exe.display()))
 }
 
-/// Whether start-with-Windows is on, as last seen or set (0 = not looked up
-/// yet, 1 = off, 2 = on). Looking it up runs schtasks.exe, which made the
-/// bar's right-click menu pause before opening.
+/// Whether start-with-Windows is on, as last looked up (0 = not yet, 1 = off,
+/// 2 = on), so the bar's right-click menu opens without asking Windows.
 static ENABLED: AtomicU8 = AtomicU8::new(0);
 
 fn remember(on: bool) {
     ENABLED.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+}
+
+/// Will Windows start betterUI at sign-in?
+fn registered() -> bool {
+    task_command().is_some() || run_key_command().is_some()
 }
 
 pub fn is_enabled() -> bool {
@@ -59,7 +63,7 @@ pub fn is_enabled() -> bool {
         1 => false,
         2 => true,
         _ => {
-            let on = task_command().is_some() || run_key_command().is_some();
+            let on = registered();
             remember(on);
             on
         }
@@ -68,7 +72,12 @@ pub fn is_enabled() -> bool {
 
 pub fn set_enabled(on: bool) {
     set_enabled_inner(on);
-    remember(on);
+    // What Windows now says, not what was asked for: the change can fail.
+    let now = registered();
+    if now != on {
+        crate::log::write(&format!("start with Windows could not be turned {}", if on { "on" } else { "off" }));
+    }
+    remember(now);
 }
 
 fn set_enabled_inner(on: bool) {
@@ -133,7 +142,10 @@ fn is_dev_build(exe: &str) -> bool {
 }
 
 fn schtasks(args: &[&str]) -> Option<String> {
-    let out = Command::new("schtasks.exe").args(args).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
+    // By full path: a bare name is looked for in betterUI's own folder first,
+    // so another "schtasks.exe" in Downloads would run instead.
+    let exe = format!("{}\\System32\\schtasks.exe", crate::system::windows_dir());
+    let out = Command::new(exe).args(args).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
     if out.status.success() {
         Some(String::from_utf8_lossy(&out.stdout).to_string())
     } else {

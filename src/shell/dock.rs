@@ -610,7 +610,13 @@ impl Dock {
         menu.separator();
         menu.item(MENU_SETTINGS, "Settings…");
 
-        match menu.track(self.hwnd) {
+        let chosen = menu.track(self.hwnd);
+        // Messages that came while the menu was open were dropped: catch up on
+        // loaded icons, display changes and painting.
+        self.icons_ready();
+        self.reposition();
+
+        match chosen {
             MENU_NEW => {
                 if let Some(path) = item.as_ref().and_then(|i| i.launch.clone()) {
                     open_uri(&path);

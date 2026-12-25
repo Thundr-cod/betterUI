@@ -87,6 +87,8 @@ pub fn toggle(anchor: RECT, notify: HWND, bar_opacity: u32) {
         return;
     }
     window::with_state(&FLYOUT, |f| {
+        // The bar that opened it now: bars are remade when monitors change.
+        f.notify = notify;
         if f.popup.visible() {
             f.hide();
         } else {

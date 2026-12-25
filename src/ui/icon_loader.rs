@@ -63,13 +63,13 @@ impl Loader {
                 let pixels = icons.as_mut().and_then(|icons| {
                     let source = match &req.source {
                         Source::Path(p) => icons.for_path(p, req.size),
-                        Source::Window(h) => icons.for_window(HWND(*h as *mut _), &req.key, req.size),
+                        Source::Window(h) => icons.for_window(HWND(*h as *mut _), req.size),
                     };
                     source.and_then(|s| pixels_of(&s))
                 });
                 let ms = started.elapsed().as_millis();
                 if ms >= 200 {
-                    crate::log::write(&format!("dock icon slow: {} took {ms} ms", req.key));
+                    crate::log::write(&format!("dock icon slow: {} took {ms} ms", crate::log::file_name(&req.key)));
                 }
                 if let Ok(mut d) = results.lock() {
                     d.push(Loaded { key: req.key, pixels });
