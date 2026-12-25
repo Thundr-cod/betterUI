@@ -19,6 +19,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_GETICON,
 };
 
+/// How many missing icons are remembered as noted before starting over.
+const MAX_NOTED: usize = 256;
+
 pub struct Icons {
     wic: IWICImagingFactory,
     /// Windows whose missing icon has already been noted in log.txt.
@@ -51,6 +54,9 @@ impl Icons {
     /// Icon for a file (exe or shortcut), `size` pixels square.
     pub fn for_path(&mut self, path: &str, size: i32) -> Option<IWICBitmapSource> {
         let loaded = self.load_path(path, size).ok();
+        if self.logged_path_misses.len() >= MAX_NOTED {
+            self.logged_path_misses.clear();
+        }
         if loaded.is_none() && self.logged_path_misses.insert(path.to_lowercase()) {
             crate::log::write(&format!("no icon for {}", crate::log::file_name(path)));
         }
@@ -81,6 +87,9 @@ impl Icons {
                 self.load_hicon(HICON(hicon as *mut _), size).ok()
             }
         };
+        if self.logged_misses.len() >= MAX_NOTED {
+            self.logged_misses.clear();
+        }
         // Store apps (Settings, Calculator, Clock …) give their frame window
         // no icon; load the app's own icon from its entry in the Apps folder.
         loaded.or_else(|| {

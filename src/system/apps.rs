@@ -423,10 +423,20 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+/// How many exes the lookups above remember before starting over.
+const MAX_REMEMBERED: usize = 256;
+
+fn remembered<V: Clone>(map: &mut std::collections::HashMap<String, V>, exe: &str, look_up: impl FnOnce() -> V) -> V {
+    if map.len() >= MAX_REMEMBERED {
+        map.clear();
+    }
+    map.entry(exe.to_string()).or_insert_with(look_up).clone()
+}
+
 /// `procinfo::app_name`, remembered per exe: it reads the exe's version info
 /// from disk, and the dock asks for every running app each second.
 fn cached_app_name(exe: &str) -> String {
-    NAMES.with(|c| c.borrow_mut().entry(exe.to_string()).or_insert_with(|| procinfo::app_name(exe)).clone())
+    NAMES.with(|c| remembered(&mut c.borrow_mut(), exe, || procinfo::app_name(exe)))
 }
 
 /// Do two exes come from the same publisher (version-info "Company")? Keeps
@@ -434,10 +444,9 @@ fn cached_app_name(exe: &str) -> String {
 fn same_company(a: &str, b: &str) -> bool {
     let company = |exe: &str| {
         COMPANIES.with(|c| {
-            c.borrow_mut()
-                .entry(exe.to_string())
-                .or_insert_with(|| procinfo::company_name(exe).map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty()))
-                .clone()
+            remembered(&mut c.borrow_mut(), exe, || {
+                procinfo::company_name(exe).map(|n| n.trim().to_lowercase()).filter(|n| !n.is_empty())
+            })
         })
     };
     match (company(a), company(b)) {

@@ -37,6 +37,8 @@ use crate::ui::{self, window, R, DIM, FAINT, FG, ICON_BLUETOOTH, ICON_WIFI};
 const WM_PANEL_DATA: u32 = WM_APP + 10;
 const TIMER_REFRESH: usize = 1;
 const MAX_DEVICES: usize = 8;
+/// How many radio switches may wait their turn.
+const MAX_TOGGLES: u32 = 8;
 
 // Segoe Fluent Icons
 const ICON_SETTINGS: &str = "\u{E713}";
@@ -383,6 +385,9 @@ impl Panel {
             radios::Kind::Bluetooth => self.radios.bluetooth,
         };
         let Some(on) = current else { return };
+        if self.toggling >= MAX_TOGGLES {
+            return; // still busy with the clicks before; what's shown stays right
+        }
         // Show the new state right away; the background result confirms it.
         match kind {
             radios::Kind::Wifi => self.radios.wifi = Some(!on),

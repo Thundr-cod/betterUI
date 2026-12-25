@@ -821,14 +821,16 @@ impl Dock {
             }
         }
         // Forget icons of windows that have closed.
-        if self.icon_pixels.len() > 64 {
+        if self.icon_pixels.len() + self.icon_misses.len() > 64 {
             let live: HashSet<String> = self
                 .items
                 .iter()
                 .flat_map(|i| i.windows.iter().map(|h| format!("hwnd:{}", h.0 as isize)).chain(i.launch.iter().map(|p| p.to_lowercase())))
                 .collect();
-            self.icon_pixels.retain(|k, _| k.split_once('|').map(|(_, b)| live.contains(b)).unwrap_or(false));
-            self.bitmaps.retain(|k, _| k.split_once('|').map(|(_, b)| live.contains(b)).unwrap_or(false));
+            let keep = |k: &String| k.split_once('|').is_some_and(|(_, b)| live.contains(b));
+            self.icon_pixels.retain(|k, _| keep(k));
+            self.bitmaps.retain(|k, _| keep(k));
+            self.icon_misses.retain(|k, _| keep(k));
         }
         self.invalidate();
     }

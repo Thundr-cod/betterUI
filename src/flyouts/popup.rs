@@ -4,6 +4,7 @@
 // while open.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT, WPARAM};
@@ -180,6 +181,10 @@ pub fn place_above(anchor: &RECT, work: &RECT, w: i32, h: i32, gap: i32) -> (i32
     (x, y)
 }
 
+/// How many things may be opening at once, and how many are.
+const MAX_OPENING: usize = 8;
+static OPENING: AtomicUsize = AtomicUsize::new(0);
+
 /// Open a Settings page, a shortcut, an exe or a URI, e.g.
 /// "ms-settings:bluetooth". An exe starts in its own folder, as from Explorer
 /// (betterUI's own is System32 when it was started at sign-in); a shortcut
@@ -189,6 +194,11 @@ pub fn open_uri(uri: &str) {
     let is_exe = path.is_absolute() && path.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
     let dir = path.parent().filter(|_| is_exe).map(|d| HSTRING::from(d.as_os_str()));
     let file = HSTRING::from(uri);
+    if OPENING.fetch_add(1, Ordering::Relaxed) >= MAX_OPENING {
+        OPENING.fetch_sub(1, Ordering::Relaxed);
+        crate::log::write(&format!("not opening {}: {MAX_OPENING} others are still opening", crate::log::file_name(uri)));
+        return;
+    }
     // On its own thread: it can take long (a shortcut to a network drive that
     // is offline), and the bar and dock would stand still meanwhile.
     std::thread::spawn(move || unsafe {
@@ -206,6 +216,7 @@ pub fn open_uri(uri: &str) {
         if let Err(e) = ShellExecuteExW(&mut info) {
             crate::log::write(&format!("could not open {}: {e}", crate::log::file_name(&file.to_string())));
         }
+        OPENING.fetch_sub(1, Ordering::Relaxed);
     });
 }
 
@@ -222,6 +233,14 @@ mod tests {
             assert_eq!(place(&anchor, &work, 380, 6), (6, 38));
             assert_eq!(place_above(&anchor, &work, 380, 200, 6).0, 6);
         }
+    }
+
+    #[test]
+    fn only_so_many_things_open_at_once() {
+        OPENING.store(MAX_OPENING, Ordering::Relaxed);
+        open_uri("C:\\not started.exe");
+        // Turned away and not counted. Had it started, there'd be one more.
+        assert_eq!(OPENING.swap(0, Ordering::Relaxed), MAX_OPENING);
     }
 
     #[test]
