@@ -78,6 +78,10 @@ impl Slide {
 
     /// The result of a poll: should the window be visible now?
     pub fn want_visible(&mut self, visible: bool) {
+        // A frame message that came while the window was busy (its right-click
+        // menu open) was dropped. Let the pacer post again, or the slide would
+        // stay stuck half way.
+        self.pacer.pending.store(false, Ordering::Release);
         if visible {
             self.waiting = 0;
             self.set_hidden(false);
@@ -140,6 +144,8 @@ impl Slide {
         self.hidden = hidden;
         self.waiting = 0;
         self.offset = if hidden { hidden_offset } else { 0.0 };
+        self.animating = false;
+        self.stop_pacer();
     }
 
     /// The window changed size: keep a fully hidden window fully hidden
@@ -190,5 +196,30 @@ impl Slide {
 impl Drop for Slide {
     fn drop(&mut self) {
         self.stop_pacer();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame message that arrives while the window is busy (its right-click
+    /// menu is open) is dropped, so `step` never clears `pending`.
+    #[test]
+    fn a_lost_frame_message_does_not_stop_the_slide_for_good() {
+        let mut slide = Slide::new(HWND::default(), 1);
+        slide.pacer.pending.store(true, Ordering::Release);
+        slide.want_visible(true);
+        assert!(!slide.pacer.pending.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn jumping_ends_a_slide_that_is_under_way() {
+        let mut slide = Slide::new(HWND::default(), 1);
+        slide.animating = true;
+        let run = slide.pacer.run.load(Ordering::Acquire);
+        slide.jump(false, -34.0);
+        assert!(!slide.animating);
+        assert_ne!(slide.pacer.run.load(Ordering::Acquire), run);
     }
 }

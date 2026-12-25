@@ -93,8 +93,12 @@ fn version_string(path: &str, field: &str) -> Option<String> {
         {
             return None;
         }
-        let text = std::slice::from_raw_parts(p as *const u16, len as usize - 1);
-        let s = String::from_utf16_lossy(text).trim().to_string();
+        // The length comes from the exe, and some give it in bytes instead of
+        // characters: stay inside `buf` and stop at the first null.
+        let start = (p as usize).wrapping_sub(buf.as_ptr() as usize);
+        let room = buf.len().saturating_sub(start) / 2;
+        let text = std::slice::from_raw_parts(p as *const u16, (len as usize).min(room));
+        let s = super::wide_str(text).trim().to_string();
         if s.is_empty() {
             None
         } else {

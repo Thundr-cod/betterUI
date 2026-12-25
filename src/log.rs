@@ -5,6 +5,12 @@ use std::io::Write;
 
 use crate::storage::data_dir;
 
+/// A path's file name. Log this instead of the path, which can carry the
+/// user's name.
+pub fn file_name(path: &str) -> String {
+    std::path::Path::new(path).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()
+}
+
 pub fn write(line: &str) {
     let path = data_dir().join("log.txt");
     if let Ok(meta) = fs::metadata(&path) {

@@ -374,8 +374,7 @@ fn shortcut_app_id(link: &IShellLinkW) -> String {
 }
 
 fn explorer_exe() -> String {
-    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    format!("{windir}\\explorer.exe").to_lowercase()
+    format!("{}\\explorer.exe", super::windows_dir()).to_lowercase()
 }
 
 /// Folders that hold many unrelated apps, so sharing one says nothing.
@@ -395,8 +394,7 @@ fn shared_folders() -> Vec<String> {
 /// The folder an app is installed in, if it's specific to that app (not
 /// Windows itself, Program Files, AppData and the like).
 fn app_folder(exe: &str, shared: &[String]) -> Option<String> {
-    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    app_folder_in(exe, shared, &windir)
+    app_folder_in(exe, shared, &super::windows_dir())
 }
 
 fn app_folder_in(exe: &str, shared: &[String], windir: &str) -> Option<String> {
@@ -576,11 +574,11 @@ pub fn load_pins() -> Vec<Pin> {
         fs::read_to_string(&file)
     });
     let paths: Vec<String> = match read {
-        Ok(text) => text
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .collect(),
+        Ok(text) => {
+            // Readable again (the dock was turned off and on): pins can be saved.
+            PINS_UNREADABLE.store(false, std::sync::atomic::Ordering::Relaxed);
+            text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let imported = taskbar_pins();
             save_pin_paths(&imported);
@@ -600,9 +598,7 @@ pub fn load_pins() -> Vec<Pin> {
         save_pins(&pins);
     }
     for p in &pins {
-        // File names only, so the log doesn't carry the user name or paths.
-        let file = |p: &str| Path::new(p).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-        let (pin, exe) = (file(&p.path), file(&p.exe));
+        let (pin, exe) = (crate::log::file_name(&p.path), crate::log::file_name(&p.exe));
         // A pin to an exe that is that exe says nothing, nor does a Store
         // app's (no exe); log only shortcuts and lookups.
         if p.squirrel_app.is_none() && (pin.eq_ignore_ascii_case(&exe) || exe.is_empty()) {
@@ -614,7 +610,7 @@ pub fn load_pins() -> Vec<Pin> {
     pins
 }
 
-/// Set when dock_pins.txt exists but couldn't be read: the dock then starts
+/// Set while dock_pins.txt exists but couldn't be read: the dock then starts
 /// with no pins, and saving that would wipe the user's list.
 static PINS_UNREADABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -763,8 +759,8 @@ pub fn any_window_overlaps(area: &RECT) -> bool {
     })
 }
 
-/// Is one of betterUI's flyouts (audio, Bluetooth, control center, tray)
-/// in front? The bars and the dock themselves don't count: the bar becomes
+/// Is one of betterUI's flyouts (audio, Bluetooth, control center, tray,
+/// settings) in front? The bars and the dock themselves don't count: the bar becomes
 /// the foreground window when its right-click menu opens, and that must not
 /// keep it from hiding.
 pub fn own_flyout_in_front() -> bool {
@@ -774,7 +770,7 @@ pub fn own_flyout_in_front() -> bool {
         window_pid(fg) == GetCurrentProcessId()
             && matches!(
                 class_name(fg).as_str(),
-                "betterUI.AudioFlyout" | "betterUI.Panel" | "betterUI.TrayFlyout"
+                "betterUI.AudioFlyout" | "betterUI.Panel" | "betterUI.TrayFlyout" | "betterUI.SettingsFlyout"
             )
     }
 }

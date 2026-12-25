@@ -189,6 +189,11 @@ pub fn run(open_settings: bool) -> Result<()> {
 /// changes); otherwise all bars are replaced.
 fn rebuild_bars(first: bool) {
     let wanted = monitors();
+    if !first && wanted.is_empty() {
+        // Between two display changes there can be none for a moment. Without
+        // a bar, nothing would hear about the monitors coming back.
+        return;
+    }
     let current: Vec<Monitor> = BARS.with(|b| b.borrow().iter().map(|bar| bar.monitor).collect());
     if !first && current == wanted {
         BARS.with(|b| {
@@ -293,6 +298,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE),
         WM_ERASEBKGND => return LRESULT(1),
+        WM_DISPLAYCHANGE => {
+            // Monitors were added, removed or changed. Wait until things
+            // settle (several of these arrive at once), then rebuild. The
+            // timer repeats until it's handled, so an open menu only delays it.
+            SetTimer(hwnd, TIMER_REBUILD, 800, None);
+            return LRESULT(0);
+        }
         _ => {}
     }
     let handled = BARS.with(|cell| match cell.try_borrow_mut() {
@@ -384,14 +396,6 @@ impl Bar {
             WM_UNMINIMIZE => {
                 window::unminimize(self.hwnd);
                 self.reposition();
-                Some(LRESULT(0))
-            }
-            WM_DISPLAYCHANGE => {
-                // Monitors were added, removed or changed. Wait until things
-                // settle (several of these arrive at once), then rebuild.
-                unsafe {
-                    SetTimer(self.hwnd, TIMER_REBUILD, 800, None);
-                }
                 Some(LRESULT(0))
             }
             WM_CONFIG_CHANGED => {

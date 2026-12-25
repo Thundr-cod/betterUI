@@ -2,7 +2,7 @@
 // classic devices (headphones, speakers) and Bluetooth LE (mice, keyboards,
 // controllers). Blocking: only called from background threads.
 
-use windows::core::Result;
+use windows::core::{Result, HSTRING};
 use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice};
 use windows::Devices::Enumeration::DeviceInformation;
 
@@ -66,39 +66,27 @@ fn address(id: &str) -> String {
 }
 
 fn classic() -> Result<Vec<Found>> {
-    let selector = BluetoothDevice::GetDeviceSelectorFromPairingState(true)?;
-    let infos = DeviceInformation::FindAllAsyncAqsFilter(&selector)?.get()?;
-    let mut out = Vec::new();
-    for i in 0..infos.Size()? {
-        let info = infos.GetAt(i)?;
-        let name = info.Name()?.to_string();
-        let id = info.Id()?;
-        let connected = BluetoothDevice::FromIdAsync(&id)
-            .and_then(|op| op.get())
-            .and_then(|d| d.ConnectionStatus())
-            .map(|s| s == BluetoothConnectionStatus::Connected)
-            .unwrap_or(false);
-        if !name.is_empty() {
-            out.push(Found { name, address: address(&id.to_string()), connected });
-        }
-    }
-    Ok(out)
+    found(&BluetoothDevice::GetDeviceSelectorFromPairingState(true)?, |id| {
+        BluetoothDevice::FromIdAsync(id)?.get()?.ConnectionStatus()
+    })
 }
 
 fn low_energy() -> Result<Vec<Found>> {
-    let selector = BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?;
-    let infos = DeviceInformation::FindAllAsyncAqsFilter(&selector)?.get()?;
+    found(&BluetoothLEDevice::GetDeviceSelectorFromPairingState(true)?, |id| {
+        BluetoothLEDevice::FromIdAsync(id)?.get()?.ConnectionStatus()
+    })
+}
+
+/// The named devices `selector` finds, each with the status `status` reads.
+fn found(selector: &HSTRING, status: impl Fn(&HSTRING) -> Result<BluetoothConnectionStatus>) -> Result<Vec<Found>> {
+    let infos = DeviceInformation::FindAllAsyncAqsFilter(selector)?.get()?;
     let mut out = Vec::new();
     for i in 0..infos.Size()? {
         let info = infos.GetAt(i)?;
         let name = info.Name()?.to_string();
         let id = info.Id()?;
-        let connected = BluetoothLEDevice::FromIdAsync(&id)
-            .and_then(|op| op.get())
-            .and_then(|d| d.ConnectionStatus())
-            .map(|s| s == BluetoothConnectionStatus::Connected)
-            .unwrap_or(false);
         if !name.is_empty() {
+            let connected = status(&id).is_ok_and(|s| s == BluetoothConnectionStatus::Connected);
             out.push(Found { name, address: address(&id.to_string()), connected });
         }
     }

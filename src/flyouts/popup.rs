@@ -3,6 +3,8 @@
 // user clicks elsewhere or presses Esc, and optionally refreshes on a timer
 // while open.
 
+use std::path::Path;
+
 use windows::core::{Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
@@ -163,7 +165,7 @@ pub fn wants_close(msg: u32, wp: WPARAM) -> bool {
 /// Top-left position for a `w`-wide flyout under `anchor`, right-aligned to
 /// it and kept inside the work area.
 pub fn place(anchor: &RECT, work: &RECT, w: i32, gap: i32) -> (i32, i32) {
-    let x = (anchor.right - w).clamp(work.left + gap, (work.right - w - gap).max(work.left));
+    let x = (anchor.right - w).clamp(work.left + gap, (work.right - w - gap).max(work.left + gap));
     let y = work.top.max(anchor.bottom) + gap;
     (x, y)
 }
@@ -172,14 +174,44 @@ pub fn place(anchor: &RECT, work: &RECT, w: i32, gap: i32) -> (i32, i32) {
 /// and kept inside the work area.
 pub fn place_above(anchor: &RECT, work: &RECT, w: i32, h: i32, gap: i32) -> (i32, i32) {
     let centre = (anchor.left + anchor.right) / 2;
-    let x = (centre - w / 2).clamp(work.left + gap, (work.right - w - gap).max(work.left));
+    let x = (centre - w / 2).clamp(work.left + gap, (work.right - w - gap).max(work.left + gap));
     let y = (anchor.top - h - gap).max(work.top + gap);
     (x, y)
 }
 
-/// Open a Settings page or other URI, e.g. "ms-settings:bluetooth".
+/// Open a Settings page, a shortcut, an exe or a URI, e.g.
+/// "ms-settings:bluetooth". An exe starts in its own folder, as from Explorer
+/// (betterUI's own is System32 when it was started at sign-in); a shortcut
+/// says itself where it starts.
 pub fn open_uri(uri: &str) {
+    let path = Path::new(uri);
+    let is_exe = path.is_absolute() && path.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+    let dir = path.parent().filter(|_| is_exe).map(|d| HSTRING::from(d.as_os_str()));
+    let dir = dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
     unsafe {
-        ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), None, None, SW_SHOWNORMAL);
+        ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), None, dir, SW_SHOWNORMAL);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flyout_wider_than_its_monitor_is_placed_not_a_crash() {
+        // No room (and an empty work area, when the monitor lookup failed).
+        for right in [0, 300] {
+            let work = RECT { left: 0, top: 0, right, bottom: 800 };
+            let anchor = RECT { left: 0, top: 0, right, bottom: 32 };
+            assert_eq!(place(&anchor, &work, 380, 6), (6, 38));
+            assert_eq!(place_above(&anchor, &work, 380, 200, 6).0, 6);
+        }
+    }
+
+    #[test]
+    fn a_flyout_is_right_aligned_to_its_button() {
+        let work = RECT { left: 0, top: 32, right: 1920, bottom: 1080 };
+        let anchor = RECT { left: 1800, top: 0, right: 1850, bottom: 32 };
+        assert_eq!(place(&anchor, &work, 380, 6), (1470, 38));
     }
 }
