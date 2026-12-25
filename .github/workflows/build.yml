@@ -52,10 +52,10 @@ jobs:
           name: betterui
           path: target/release/betterui.exe
 
-  # Tag every version and publish milestones. A job of its own, only after a
-  # merge, so no pull request or build script ever runs with write access.
+  # Tag every version and publish milestones, once the smoke test passed. A job
+  # of its own, only after a merge, so no pull request or build script ever runs with write access.
   release:
-    needs: build
+    needs: [build, smoke-test]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -73,7 +73,6 @@ jobs:
         run: |
           v=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if [[ "$v" == 0.0.* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
           # Milestones (x.y.0, e.g. 0.2.0) get a published release; every other
           # version only gets its tag.
           if [[ "$v" =~ ^[0-9]+\.[0-9]+\.0$ ]]; then echo "milestone=true" >> "$GITHUB_OUTPUT"; else echo "milestone=false" >> "$GITHUB_OUTPUT"; fi
@@ -86,7 +85,7 @@ jobs:
       # Every merge to main that raises the version is tagged v<version>, so
       # each version is used once. Only milestones (x.y.0) are published as a
       # release with the exe; for the versions in between, the exe is in this
-      # run's "betterui" artifact. 0.0.x releases were pre-releases.
+      # run's "betterui" artifact.
       - name: Tag v${{ steps.version.outputs.version }}
         if: steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'false'
         shell: bash
@@ -96,18 +95,15 @@ jobs:
 
       - name: Publish release v${{ steps.version.outputs.version }}
         if: steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'true'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.version }}
-          target_commitish: ${{ github.sha }}
-          name: betterUI v${{ steps.version.outputs.version }}
-          prerelease: ${{ steps.version.outputs.prerelease }}
-          generate_release_notes: true
-          body: |
-            Built from ${{ github.sha }}.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          gh release create "$TAG" betterui.exe --target "$GITHUB_SHA" --title "betterUI $TAG" --generate-notes \
+            --notes "Built from $GITHUB_SHA.
 
-            Code signing policy: ${{ github.server_url }}/${{ github.repository }}#code-signing-policy
-          files: betterui.exe
+          Code signing policy: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY#code-signing-policy"
 
   # Launch the built exe on a real Windows desktop: the Start with Windows
   # setting, that it keeps running, and that the watchdog brings the taskbar

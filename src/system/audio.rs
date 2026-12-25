@@ -114,34 +114,34 @@ impl Audio {
         unsafe { self.enumerator.GetDefaultAudioEndpoint(flow.edf(), eConsole).ok() }
     }
 
-    fn endpoint(&self, flow: Flow) -> Option<IAudioEndpointVolume> {
-        let dev = self.default_device(flow)?;
-        unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() }
+    /// Every active device for a direction with its id, the default one first
+    /// (and whether it is the default).
+    fn active_devices(&self, flow: Flow) -> Vec<(IMMDevice, String, bool)> {
+        let default_id = self.default_device(flow).and_then(|d| id_of(&d));
+        let mut out = Vec::new();
+        unsafe {
+            let Ok(col) = self.enumerator.EnumAudioEndpoints(flow.edf(), DEVICE_STATE_ACTIVE) else { return out };
+            for i in 0..col.GetCount().unwrap_or(0) {
+                let Ok(dev) = col.Item(i) else { continue };
+                let Some(id) = id_of(&dev) else { continue };
+                let is_default = default_id.as_ref() == Some(&id);
+                out.push((dev, id, is_default));
+            }
+        }
+        out.sort_by_key(|(_, _, is_default)| !is_default);
+        out
     }
 
     /// All active devices for a direction, sorted by name.
     pub fn devices(&self, flow: Flow) -> Vec<Device> {
-        let default_id = self
-            .default_device(flow)
-            .and_then(|d| unsafe { d.GetId().ok().map(|p| take_pwstr(p)) });
-        let mut out = Vec::new();
-        unsafe {
-            let Ok(col) = self.enumerator.EnumAudioEndpoints(flow.edf(), DEVICE_STATE_ACTIVE) else {
-                return out;
-            };
-            let count = col.GetCount().unwrap_or(0);
-            for i in 0..count {
-                let Ok(dev) = col.Item(i) else { continue };
-                let Ok(id) = dev.GetId().map(|p| take_pwstr(p)) else { continue };
-                let name = dev
-                    .OpenPropertyStore(STGM_READ)
-                    .and_then(|store| store.GetValue(&PKEY_Device_FriendlyName))
-                    .map(|v| v.to_string())
-                    .unwrap_or_else(|_| "Unknown device".to_string());
-                let is_default = default_id.as_deref() == Some(id.as_str());
-                out.push(Device { id, name, is_default });
-            }
-        }
+        let name_of = |dev: &IMMDevice| unsafe {
+            Ok::<_, windows::core::Error>(dev.OpenPropertyStore(STGM_READ)?.GetValue(&PKEY_Device_FriendlyName)?.to_string())
+        };
+        let mut out: Vec<Device> = self
+            .active_devices(flow)
+            .into_iter()
+            .map(|(dev, id, is_default)| Device { id, name: name_of(&dev).unwrap_or_else(|_| "Unknown device".into()), is_default })
+            .collect();
         out.sort_by_key(|d| d.name.to_lowercase());
         out
     }
@@ -167,7 +167,7 @@ impl Audio {
     /// default device changed.
     fn kept_endpoint(&self, flow: Flow) -> Option<IAudioEndpointVolume> {
         let dev = self.default_device(flow)?;
-        let id = unsafe { dev.GetId().ok().map(|p| take_pwstr(p))? };
+        let id = id_of(&dev)?;
         let mut kept = self.kept.borrow_mut();
         let slot = &mut kept[flow as usize];
         if let Some((kept_id, ep)) = slot {
@@ -175,7 +175,7 @@ impl Audio {
                 return Some(ep.clone());
             }
         }
-        let ep = unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok()? };
+        let ep = volume_control(&dev)?;
         *slot = Some((id, ep.clone()));
         Some(ep)
     }
@@ -186,12 +186,8 @@ impl Audio {
     /// microphone.
     fn master_endpoints(&self, flow: Flow) -> Vec<IAudioEndpointVolume> {
         match flow {
-            Flow::Output => self
-                .output_devices()
-                .iter()
-                .filter_map(|d| unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() })
-                .collect(),
-            Flow::Input => self.endpoint(flow).into_iter().collect(),
+            Flow::Output => self.active_devices(flow).iter().filter_map(|(d, ..)| volume_control(d)).collect(),
+            Flow::Input => self.default_device(flow).iter().filter_map(volume_control).collect(),
         }
     }
 
@@ -203,28 +199,27 @@ impl Audio {
         let v = v.clamp(0.0, 1.0);
         if flow == Flow::Input {
             for ep in self.master_endpoints(flow) {
-                set_level(&ep, v);
+                set_level(&ep, v, true);
             }
             return;
         }
-        let devices = self.output_devices();
-        let Some(main) = devices.first().and_then(|d| unsafe { d.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() })
-        else {
-            return;
-        };
+        let devices = self.active_devices(flow);
+        let Some(main) = devices.first().and_then(|(d, ..)| volume_control(d)) else { return };
         let old = unsafe { main.GetMasterVolumeLevelScalar().unwrap_or(v) };
-        set_level(&main, v);
+        // A device muted on its own stays muted; muting the master muted them
+        // all, so then they all come back.
+        let was_muted = is_muted(&main);
+        set_level(&main, v, true);
         let Ok(mut guard) = RATIOS.lock() else { return };
         let ratios = guard.get_or_insert_with(std::collections::HashMap::new);
-        for dev in devices.iter().skip(1) {
-            let Ok(ep) = (unsafe { dev.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) }) else { continue };
-            let Ok(id) = (unsafe { dev.GetId().map(|p| take_pwstr(p)) }) else { continue };
+        for (dev, id, _) in devices.into_iter().skip(1) {
+            let Some(ep) = volume_control(&dev) else { continue };
             let current = unsafe { ep.GetMasterVolumeLevelScalar().unwrap_or(old) };
             let ratio = follow_ratio(current, old, ratios.get(&id).copied());
             if let Some(r) = ratio {
                 ratios.insert(id, r);
             }
-            set_level(&ep, ratio.map(|r| r * v).unwrap_or(v));
+            set_level(&ep, ratio.map(|r| r * v).unwrap_or(v), was_muted);
         }
     }
 
@@ -247,7 +242,7 @@ impl Audio {
     /// its sessions.
     pub fn apps(&self) -> Vec<App> {
         let mut apps: Vec<App> = Vec::new();
-        for dev in self.output_devices() {
+        for (dev, ..) in self.active_devices(Flow::Output) {
             if let Err(e) = Self::add_sessions(&dev, &mut apps) {
                 crate::log::write(&format!("audio sessions of a device unavailable: {e:?}"));
             }
@@ -258,25 +253,6 @@ impl Audio {
             sa.cmp(&sb).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
         });
         apps
-    }
-
-    /// Every active output device, the default one first.
-    fn output_devices(&self) -> Vec<IMMDevice> {
-        let default_id = self.default_device(Flow::Output).and_then(|d| unsafe { d.GetId().ok().map(|p| take_pwstr(p)) });
-        let mut out = Vec::new();
-        unsafe {
-            let Ok(col) = self.enumerator.EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE) else { return out };
-            for i in 0..col.GetCount().unwrap_or(0) {
-                let Ok(dev) = col.Item(i) else { continue };
-                let is_default = dev.GetId().ok().map(|p| take_pwstr(p)) == default_id;
-                if is_default {
-                    out.insert(0, dev);
-                } else {
-                    out.push(dev);
-                }
-            }
-        }
-        out
     }
 
     /// Add one device's audio sessions to `apps`, merged by app name. The
@@ -331,12 +307,25 @@ pub const SYSTEM_SOUNDS: &str = "System sounds";
 /// device id. Shared by everything in betterUI that moves the master volume.
 static RATIOS: std::sync::Mutex<Option<std::collections::HashMap<String, f32>>> = std::sync::Mutex::new(None);
 
-/// Set a device's volume; raising it above 0 un-mutes, like the Windows flyout.
-fn set_level(ep: &IAudioEndpointVolume, v: f32) {
+fn volume_control(dev: &IMMDevice) -> Option<IAudioEndpointVolume> {
+    unsafe { dev.Activate(CLSCTX_ALL, None).ok() }
+}
+
+fn id_of(dev: &IMMDevice) -> Option<String> {
+    unsafe { dev.GetId().ok().map(|p| take_pwstr(p)) }
+}
+
+fn is_muted(ep: &IAudioEndpointVolume) -> bool {
+    unsafe { ep.GetMute().map(|m| m.as_bool()).unwrap_or(false) }
+}
+
+/// Set a device's volume; with `unmute`, raising it above 0 un-mutes, like
+/// the Windows flyout.
+fn set_level(ep: &IAudioEndpointVolume, v: f32, unmute: bool) {
     let v = v.clamp(0.0, 1.0);
     unsafe {
         let _ = ep.SetMasterVolumeLevelScalar(v, std::ptr::null());
-        if v > 0.0 && ep.GetMute().map(|m| m.as_bool()).unwrap_or(false) {
+        if unmute && v > 0.0 && is_muted(ep) {
             let _ = ep.SetMute(false, std::ptr::null());
         }
     }

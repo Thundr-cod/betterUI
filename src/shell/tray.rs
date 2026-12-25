@@ -103,12 +103,28 @@ impl TrayIcon {
     }
 }
 
+/// The most icons kept: any app can send as many as it likes.
+const MAX_ICONS: usize = 256;
+
 struct Host {
     icons: Vec<TrayIcon>,
     taskbar_created: u32,
     last_broadcast: Option<Instant>,
     /// Told when the icon list changes (the dropdown).
     on_change: fn(),
+}
+
+impl Host {
+    /// Drop icons whose app has gone away without removing them.
+    fn drop_dead(&mut self) {
+        self.icons.retain(|i| {
+            let alive = unsafe { IsWindow(i.owner).as_bool() };
+            if !alive {
+                free(i.icon);
+            }
+            alive
+        });
+    }
 }
 
 thread_local! {
@@ -223,14 +239,7 @@ pub fn icons() -> Vec<TrayIcon> {
     HOST.with(|h| {
         let Ok(mut g) = h.try_borrow_mut() else { return Vec::new() };
         let Some(host) = g.as_mut() else { return Vec::new() };
-        // Drop icons whose app has gone away without removing them.
-        host.icons.retain(|i| {
-            let alive = unsafe { IsWindow(i.owner).as_bool() };
-            if !alive {
-                free(i.icon);
-            }
-            alive
-        });
+        host.drop_dead();
         host.icons.iter().filter(|i| !i.hidden && i.icon.is_some()).cloned().collect()
     })
 }
@@ -369,6 +378,12 @@ fn record(cds: &COPYDATASTRUCT) {
         let pos = host.icons.iter().position(|i| i.matches(&nid));
         match message {
             NIM_ADD | NIM_MODIFY => {
+                if pos.is_none() && host.icons.len() >= MAX_ICONS {
+                    host.drop_dead();
+                    if host.icons.len() >= MAX_ICONS {
+                        return None;
+                    }
+                }
                 // A modify for an icon we never saw added is treated as an add.
                 let idx = pos.unwrap_or_else(|| {
                     let guid = (nid.flags & NIF_GUID != 0).then_some(nid.guid);
@@ -488,5 +503,11 @@ mod tests {
         // Deleting an icon that was never added changes nothing.
         send(NIM_DELETE, 0x30, 1, None, "");
         assert_eq!(tips(), ["b2"]);
+
+        // However many are sent, the list stays limited.
+        for uid in 0..2 * MAX_ICONS as u32 {
+            send(NIM_ADD, 0x40, uid, None, "many");
+            assert!(tips().len() <= MAX_ICONS);
+        }
     }
 }

@@ -23,8 +23,8 @@ use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetCursorPos, GetForegroundWindow, IsIconic, PostMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_MBUTTONUP,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, ShowWindowAsync, HWND_TOPMOST, SW_MINIMIZE,
+    SW_RESTORE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DWMCOLORIZATIONCOLORCHANGED, WM_LBUTTONUP, WM_MBUTTONUP,
     WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
@@ -249,9 +249,11 @@ pub fn config_changed() {
 
 impl Dock {
     /// How much bigger than its design size the dock is drawn: the display
-    /// scale times the `dock_icon_size` setting.
+    /// scale times the `dock_icon_size` setting, or less if it wouldn't fit
+    /// on the monitor.
     fn scale(&self) -> f32 {
-        self.dpi.max(96) as f32 / 96.0 * self.config.dock_icon_size as f32 / ICON
+        let wanted = self.dpi.max(96) as f32 / 96.0 * self.config.dock_icon_size as f32 / ICON;
+        fit_scale(wanted, self.design_width(), (self.monitor.right - self.monitor.left) as f32)
     }
 
     /// The icons' size in device pixels.
@@ -303,6 +305,10 @@ impl Dock {
                 }
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => self.reposition(),
+            WM_DWMCOLORIZATIONCOLORCHANGED => {
+                self.accent = ui::accent();
+                self.invalidate();
+            }
             WM_UNMINIMIZE => {
                 window::unminimize(self.hwnd);
                 self.reposition();
@@ -375,7 +381,7 @@ impl Dock {
         let started = Instant::now();
         let items = apps::dock_items(&self.pins, &windows);
         self.upgrade_store_pins(&items);
-        let items = self.stable_order(items);
+        let items = stable_order(&mut self.running_order, items);
         self.note_slow("matching windows to pins", started);
         let fg = unsafe { GetForegroundWindow() };
         let signature: String = items
@@ -394,36 +400,12 @@ impl Dock {
         }
     }
 
-    /// Windows are listed front-most first, which changes every time focus
-    /// moves. Keep pinned apps in pin order and running apps in the order
-    /// they were first seen, like the taskbar.
-    fn stable_order(&mut self, items: Vec<DockItem>) -> Vec<DockItem> {
-        fn key(i: &DockItem) -> String {
-            if !i.exe.is_empty() {
-                i.exe.clone()
-            } else {
-                format!("hwnd:{}", i.windows.first().map(|h| h.0 as isize).unwrap_or(0))
-            }
-        }
-        let (pinned, mut running): (Vec<DockItem>, Vec<DockItem>) = items.into_iter().partition(|i| i.pinned);
-        let keys: Vec<String> = running.iter().map(key).collect();
-        self.running_order.retain(|k| keys.contains(k));
-        for k in keys {
-            if !self.running_order.contains(&k) {
-                self.running_order.push(k);
-            }
-        }
-        let order = &self.running_order;
-        running.sort_by_key(|i| order.iter().position(|k| *k == key(i)).unwrap_or(usize::MAX));
-        pinned.into_iter().chain(running).collect()
-    }
-
-    fn layout_width(&self) -> f32 {
-        let s = self.scale();
+    /// The dock's width at its design size.
+    fn design_width(&self) -> f32 {
         let n = self.items.len().max(1) as f32;
         let has_sep = self.items.iter().any(|i| i.pinned) && self.items.iter().any(|i| !i.pinned);
-        let start = if self.config.dock_start { SLOT * s } else { 0.0 };
-        2.0 * PAD * s + start + n * SLOT * s + if has_sep { SEP * s } else { 0.0 }
+        let start = if self.config.dock_start { SLOT } else { 0.0 };
+        2.0 * PAD + start + n * SLOT + if has_sep { SEP } else { 0.0 }
     }
 
     /// Centre the dock at the bottom of the primary monitor.
@@ -433,6 +415,7 @@ impl Dock {
         if m.dpi > 0 {
             self.dpi = m.dpi;
         }
+        self.monitor = m.rect; // `scale` needs it
         let s = self.scale();
         if s != self.made_for_scale {
             if let Ok(f) = self.gfx.text_format(TEXT_FONT, 13.0 * s, 600) {
@@ -447,8 +430,7 @@ impl Dock {
             self.icon_misses.retain(|k, _| keep(k));
             self.made_for_scale = s;
         }
-        self.monitor = m.rect;
-        let width = self.layout_width().round() as i32;
+        let width = (self.design_width() * s).round() as i32;
         let height = ((SLOT + 2.0 * PAD) * s).round() as i32;
         let left = m.rect.left + (m.rect.right - m.rect.left - width) / 2;
         let bottom = m.rect.bottom - (MARGIN * s).round() as i32;
@@ -511,13 +493,13 @@ impl Dock {
 
         let want_visible = if apps::fullscreen_on(&self.monitor) {
             false
-        } else if self.menu_open {
-            visible
         } else {
+            // Its menu or a flyout (its settings) is open: stay with it.
+            let keep = visible && (self.menu_open || apps::own_flyout_in_front());
             match self.config.dock_mode {
                 DockMode::Always => true,
-                DockMode::AutoHide => at_edge || over,
-                DockMode::Smart => !self.covered || at_edge || over,
+                DockMode::AutoHide => keep || at_edge || over,
+                DockMode::Smart => keep || !self.covered || at_edge || over,
             }
         };
         self.slide.want_visible(want_visible);
@@ -561,7 +543,7 @@ impl Dock {
                     // Several windows: cycle to the one furthest back.
                     activate(*item.windows.last().unwrap());
                 } else {
-                    let _ = ShowWindow(fg, SW_MINIMIZE);
+                    let _ = ShowWindowAsync(fg, SW_MINIMIZE);
                 }
             } else {
                 activate(item.windows[0]);
@@ -839,14 +821,16 @@ impl Dock {
             }
         }
         // Forget icons of windows that have closed.
-        if self.icon_pixels.len() > 64 {
+        if self.icon_pixels.len() + self.icon_misses.len() > 64 {
             let live: HashSet<String> = self
                 .items
                 .iter()
                 .flat_map(|i| i.windows.iter().map(|h| format!("hwnd:{}", h.0 as isize)).chain(i.launch.iter().map(|p| p.to_lowercase())))
                 .collect();
-            self.icon_pixels.retain(|k, _| k.split_once('|').map(|(_, b)| live.contains(b)).unwrap_or(false));
-            self.bitmaps.retain(|k, _| k.split_once('|').map(|(_, b)| live.contains(b)).unwrap_or(false));
+            let keep = |k: &String| k.split_once('|').is_some_and(|(_, b)| live.contains(b));
+            self.icon_pixels.retain(|k, _| keep(k));
+            self.bitmaps.retain(|k, _| keep(k));
+            self.icon_misses.retain(|k, _| keep(k));
         }
         self.invalidate();
     }
@@ -914,9 +898,71 @@ enum IconState {
     Missing,
 }
 
+/// Bring another app's window to the front. Never waits for the app, which
+/// may have stopped responding.
 unsafe fn activate(hwnd: HWND) {
     if IsIconic(hwnd).as_bool() {
-        let _ = ShowWindow(hwnd, SW_RESTORE);
+        let _ = ShowWindowAsync(hwnd, SW_RESTORE);
     }
     let _ = SetForegroundWindow(hwnd);
+}
+
+/// The largest scale up to `wanted` at which a dock `design_width` wide fits
+/// on a monitor `monitor_width` pixels wide (0: not known yet).
+fn fit_scale(wanted: f32, design_width: f32, monitor_width: f32) -> f32 {
+    if monitor_width <= 0.0 {
+        return wanted;
+    }
+    wanted.min((monitor_width - 2.0 * MARGIN) / design_width)
+}
+
+/// Windows are listed front-most first, which changes every time focus
+/// moves. Keep pinned apps in pin order and running apps in the order they
+/// were first seen (`order`), like the taskbar.
+fn stable_order(order: &mut Vec<String>, items: Vec<DockItem>) -> Vec<DockItem> {
+    // What starts the app says which app it is. Only one that can't be
+    // started is known by its window.
+    let key = |i: &DockItem| {
+        i.launch.clone().unwrap_or_else(|| format!("hwnd:{}", i.windows.first().map_or(0, |h| h.0 as isize)))
+    };
+    let (pinned, mut running): (Vec<DockItem>, Vec<DockItem>) = items.into_iter().partition(|i| i.pinned);
+    let keys: Vec<String> = running.iter().map(key).collect();
+    order.retain(|k| keys.contains(k));
+    for k in keys {
+        if !order.contains(&k) {
+            order.push(k);
+        }
+    }
+    running.sort_by_key(|i| order.iter().position(|k| *k == key(i)));
+    pinned.into_iter().chain(running).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_dock_shrinks_to_fit_its_monitor() {
+        // Room to spare: the size asked for. 16 apps at 64 px and 125%: less.
+        assert_eq!(fit_scale(1.0, 400.0, 1920.0), 1.0);
+        let s = fit_scale(1.25 * 64.0 / ICON, 743.0, 1920.0);
+        assert!(s > 2.0 && 743.0 * s <= 1920.0, "{s}");
+        assert_eq!(fit_scale(1.5, 743.0, 0.0), 1.5);
+    }
+
+    #[test]
+    fn a_store_app_keeps_its_place_when_you_switch_between_its_windows() {
+        let window = |h: usize, id: &str| apps::AppWindow {
+            hwnd: HWND(h as *mut _),
+            exe: "c:\\windows\\system32\\applicationframehost.exe".into(),
+            app_id: Some(id.into()),
+        };
+        let mut order = Vec::new();
+        for front in [[1, 2], [2, 1]] {
+            let [a, b] = front.map(|h| window(h, "Calculator_x!App"));
+            let items = stable_order(&mut order, apps::dock_items(&[], &[a, b, window(3, "Store_x!App")]));
+            let first = items[0].launch.as_deref();
+            assert_eq!(first, Some("shell:AppsFolder\\Calculator_x!App"), "front window {}", front[0]);
+        }
+    }
 }
