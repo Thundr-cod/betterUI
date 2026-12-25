@@ -78,8 +78,8 @@ impl Slide {
 
     /// The result of a poll: should the window be visible now?
     pub fn want_visible(&mut self, visible: bool) {
-        // A frame message that came while the window was busy (its right-click
-        // menu open) was dropped. Let the pacer post again, or the slide would
+        // A frame message that comes while the window is busy (opening an app
+        // can take a moment) is dropped. Let the pacer post again, or the slide would
         // stay stuck half way.
         self.pacer.pending.store(false, Ordering::Release);
         if visible {
@@ -203,8 +203,8 @@ impl Drop for Slide {
 mod tests {
     use super::*;
 
-    /// A frame message that arrives while the window is busy (its right-click
-    /// menu is open) is dropped, so `step` never clears `pending`.
+    /// A frame message that arrives while the window is busy is dropped, so
+    /// `step` never clears `pending`.
     #[test]
     fn a_lost_frame_message_does_not_stop_the_slide_for_good() {
         let mut slide = Slide::new(HWND::default(), 1);

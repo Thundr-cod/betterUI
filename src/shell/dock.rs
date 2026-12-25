@@ -23,7 +23,7 @@ use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
 use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, GetCursorPos, GetForegroundWindow, IsIconic, PostMessageW,
-    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SWP_NOACTIVATE, SW_MINIMIZE,
+    SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNA, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_LBUTTONUP, WM_MBUTTONUP,
     WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP, WM_TIMER, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -108,6 +108,8 @@ struct Dock {
     base_y: i32,
     /// Slides down below the screen edge when hidden.
     slide: Slide,
+    /// Its right-click menu is open: stay in place under it.
+    menu_open: bool,
     covered: bool,
     ticks: u64,
     hovered: Option<usize>,
@@ -187,6 +189,7 @@ fn create_inner(config: &Config) -> Result<()> {
         base_x: 0,
         base_y: 0,
         slide: Slide::new(hwnd, TIMER_ANIM),
+        menu_open: false,
         covered: false,
         ticks: 0,
         hovered: None,
@@ -219,7 +222,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     if msg == WM_MOUSEACTIVATE {
         return LRESULT(MA_NOACTIVATE);
     }
+    if msg == WM_RBUTTONUP {
+        context_menu(hwnd, lp);
+        return LRESULT(0);
+    }
     window::dispatch(&DOCK, hwnd, msg, wp, lp, Dock::handle)
+}
+
+/// Show the right-click menu for what's at `lp` and carry out the choice. The
+/// dock isn't borrowed while it's open, so it keeps running.
+fn context_menu(hwnd: HWND, lp: LPARAM) {
+    let (x, y) = window::client_point(lp);
+    if window::with_state(&DOCK, |d| d.on_start_button(x, y)) == Some(true) {
+        // Like the Windows Start button: the Win+X menu.
+        open_start(true);
+        return;
+    }
+    let opened = window::with_state(&DOCK, |d| {
+        let item = d.slot_at(x, y).map(|i| d.items[i].clone());
+        d.open_menu(item.as_ref()).map(|menu| (menu, item))
+    });
+    let Some((menu, item)) = opened.flatten() else { return };
+    let chosen = menu.track(hwnd);
+    window::with_state(&DOCK, |d| d.menu_closed(chosen, item));
 }
 
 /// Settings changed (a right-click menu or the settings flyout): the dock
@@ -328,17 +353,6 @@ impl Dock {
                 let (x, y) = window::client_point(lp);
                 if let Some(path) = self.slot_at(x, y).and_then(|i| self.items[i].launch.clone()) {
                     open_uri(&path);
-                }
-                Some(LRESULT(0))
-            }
-            WM_RBUTTONUP => {
-                let (x, y) = window::client_point(lp);
-                if self.on_start_button(x, y) {
-                    // Like the Windows Start button: the Win+X menu.
-                    open_start(true);
-                } else {
-                    let i = self.slot_at(x, y);
-                    self.context_menu(i);
                 }
                 Some(LRESULT(0))
             }
@@ -488,7 +502,7 @@ impl Dock {
                 self.base_y + self.slide.offset.round() as i32,
                 self.width,
                 self.height,
-                SWP_NOACTIVATE,
+                window::move_flags(self.menu_open),
             );
         }
     }
@@ -531,6 +545,8 @@ impl Dock {
 
         let want_visible = if apps::fullscreen_on(&self.monitor) {
             false
+        } else if self.menu_open {
+            visible
         } else {
             match self.mode {
                 DockMode::Always => true,
@@ -540,6 +556,9 @@ impl Dock {
         };
         self.slide.want_visible(want_visible);
 
+        if self.menu_open {
+            return; // the icon the menu is for stays highlighted
+        }
         // Hover highlight
         let lx = (cursor.x - self.base_x) as f32;
         let ly = (cursor.y - (self.base_y + self.slide.offset.round() as i32)) as f32;
@@ -585,10 +604,11 @@ impl Dock {
         self.refresh_items();
     }
 
-    fn context_menu(&mut self, index: Option<usize>) {
-        let Some(menu) = Menu::new() else { return };
-        let item = index.map(|i| self.items[i].clone());
-        if let Some(item) = &item {
+    /// The right-click menu for `item` (or the dock itself), for
+    /// `context_menu` to show.
+    fn open_menu(&mut self, item: Option<&DockItem>) -> Option<Menu> {
+        let menu = Menu::new()?;
+        if let Some(item) = item {
             if item.launch.is_some() {
                 menu.item(MENU_NEW, "New window");
             }
@@ -609,13 +629,13 @@ impl Dock {
         menu.check(MENU_START_BUTTON, "Show Start button", self.start_button);
         menu.separator();
         menu.item(MENU_SETTINGS, "Settings…");
+        self.menu_open = true;
+        Some(menu)
+    }
 
-        let chosen = menu.track(self.hwnd);
-        // Messages that came while the menu was open were dropped: catch up on
-        // loaded icons, display changes and painting.
-        self.icons_ready();
-        self.reposition();
-
+    /// The menu for `item` closed with `chosen` (0: none).
+    fn menu_closed(&mut self, chosen: usize, item: Option<DockItem>) {
+        self.menu_open = false;
         match chosen {
             MENU_NEW => {
                 if let Some(path) = item.as_ref().and_then(|i| i.launch.clone()) {

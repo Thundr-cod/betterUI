@@ -22,7 +22,7 @@ use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW, KillTimer, PostMessageW,
     PostQuitMessage, RegisterWindowMessageW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
-    MSG, SWP_NOACTIVATE, SW_HIDE, SW_SHOWNA, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    MSG, SW_HIDE, SW_SHOWNA, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_ENDSESSION, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEWHEEL, WM_PAINT, WM_RBUTTONUP, WM_TIMER,
     WM_WINDOWPOSCHANGED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
@@ -140,6 +140,8 @@ struct Bar {
     origin: (i32, i32),
     /// Auto-hide (bar_mode autohide / smart): slides up above the screen edge.
     slide: Slide,
+    /// Its right-click menu is open: stay in place under it.
+    menu_open: bool,
     covered: bool,
     polls: u64,
 }
@@ -305,13 +307,28 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             SetTimer(hwnd, TIMER_REBUILD, 800, None);
             return LRESULT(0);
         }
+        WM_RBUTTONUP => {
+            context_menu(hwnd);
+            return LRESULT(0);
+        }
         _ => {}
     }
-    let handled = BARS.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut bars) => bars.iter_mut().find(|b| b.hwnd == hwnd).and_then(|bar| bar.handle(msg, wp, lp)),
-        Err(_) => None, // re-entrant call while we're busy: use the default
-    });
+    let handled = with_bar(hwnd, |bar| bar.handle(msg, wp, lp)).flatten();
     handled.unwrap_or_else(|| DefWindowProcW(hwnd, msg, wp, lp))
+}
+
+/// Run `f` on the bar of window `hwnd`. None if there's no such bar, or if
+/// the bars are busy (a re-entrant call).
+fn with_bar<T>(hwnd: HWND, f: impl FnOnce(&mut Bar) -> T) -> Option<T> {
+    BARS.with(|cell| cell.try_borrow_mut().ok()?.iter_mut().find(|b| b.hwnd == hwnd).map(f))
+}
+
+/// Show the bar's right-click menu and carry out the choice. The bars aren't
+/// borrowed while it's open, so they all keep running.
+fn context_menu(hwnd: HWND) {
+    let Some(menu) = with_bar(hwnd, Bar::open_menu).flatten() else { return };
+    let chosen = menu.track(hwnd);
+    with_bar(hwnd, |bar| bar.menu_closed(chosen));
 }
 
 impl Bar {
@@ -346,6 +363,7 @@ impl Bar {
             tray_btn: R::default(),
             origin: (0, 0),
             slide: Slide::new(hwnd, TIMER_ANIM),
+            menu_open: false,
             covered: false,
             polls: 0,
         })
@@ -427,10 +445,6 @@ impl Bar {
                     appbar::moved(self.hwnd);
                 }
                 None
-            }
-            WM_RBUTTONUP => {
-                self.context_menu();
-                Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
                 let (x, y) = window::client_point(lp);
@@ -651,6 +665,8 @@ impl Bar {
 
         let want_visible = if apps::fullscreen_on(&m) {
             false
+        } else if self.menu_open {
+            visible
         } else if apps::own_flyout_in_front() {
             // One of the bar's flyouts is open: keep the bar with it.
             visible || at_edge
@@ -673,7 +689,7 @@ impl Bar {
                 self.origin.1 + self.slide.offset.round() as i32,
                 self.width,
                 self.height,
-                SWP_NOACTIVATE,
+                window::move_flags(self.menu_open),
             );
         }
     }
@@ -729,15 +745,16 @@ impl Bar {
                 rc.top + self.slide.offset.round() as i32,
                 self.width,
                 self.height,
-                SWP_NOACTIVATE,
+                window::move_flags(self.menu_open),
             );
         }
         self.gfx.resize(self.width as u32, self.height as u32);
         window::invalidate(self.hwnd);
     }
 
-    fn context_menu(&mut self) {
-        let Some(menu) = Menu::new() else { return };
+    /// The right-click menu, for `context_menu` to show.
+    fn open_menu(&mut self) -> Option<Menu> {
+        let menu = Menu::new()?;
         if let Some(sub) = Menu::new() {
             for pct in OPACITY_CHOICES {
                 sub.check(MENU_OPACITY_BASE + pct as usize, &format!("{pct}%"), pct == self.config.bar_opacity);
@@ -756,8 +773,13 @@ impl Bar {
         menu.check(MENU_AUTOSTART, "Start with Windows", crate::autostart::is_enabled());
         menu.separator();
         menu.item(MENU_QUIT, "Quit betterUI (restores taskbar)");
+        self.menu_open = true;
+        Some(menu)
+    }
 
-        let cmd = menu.track(self.hwnd);
+    /// The menu closed with `cmd` chosen (0: none).
+    fn menu_closed(&mut self, cmd: usize) {
+        self.menu_open = false;
         if cmd == MENU_QUIT {
             taskbar::set_quitting();
             unsafe { PostQuitMessage(0) };

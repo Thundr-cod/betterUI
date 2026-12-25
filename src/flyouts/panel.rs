@@ -75,6 +75,9 @@ struct Fetched {
     brightness: Option<Option<f32>>,
 }
 
+/// A radio switch to make on the toggle thread.
+type Job = Box<dyn FnOnce() -> Fetched + Send>;
+
 struct Fonts {
     text: IDWriteTextFormat,
     bold: IDWriteTextFormat,
@@ -91,6 +94,10 @@ struct Panel {
     audio: Option<Audio>,
     tx: Sender<Fetched>,
     rx: Receiver<Fetched>,
+    /// The thread that switches radios, started by the first click. One
+    /// thread, so quick clicks are carried out in the order they were made
+    /// and the last one wins.
+    toggler: Option<Sender<Job>>,
     fetching: bool,
     /// Radio toggles started, and how many are still running. A plain
     /// refresh that started before a toggle, or runs during one, may read
@@ -153,6 +160,7 @@ fn ensure_created(notify: HWND) -> Result<()> {
         audio: Audio::new().ok(),
         tx,
         rx,
+        toggler: None,
         fetching: false,
         toggles: 0,
         toggling: 0,
@@ -185,18 +193,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     window::dispatch(&PANEL, hwnd, msg, wp, lp, Panel::handle)
 }
 
-/// Run `work` on a background thread (with COM ready for the WinRT calls)
-/// and post the result back to the panel window.
-fn spawn_fetch(hwnd: HWND, tx: Sender<Fetched>, work: impl FnOnce() -> Fetched + Send + 'static) {
+/// Run `jobs` one after another on a background thread (with COM ready for
+/// the WinRT calls) and post each result back to the panel window.
+fn spawn_jobs(hwnd: HWND, tx: Sender<Fetched>, jobs: impl IntoIterator<Item = Job> + Send + 'static) {
     let hwnd_raw = hwnd.0 as isize;
     std::thread::spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        let result = work();
-        let _ = tx.send(result);
-        unsafe {
-            let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_PANEL_DATA, WPARAM(0), LPARAM(0));
+        for job in jobs {
+            let _ = tx.send(job());
+            unsafe {
+                let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_PANEL_DATA, WPARAM(0), LPARAM(0));
+            }
         }
     });
 }
@@ -221,13 +230,14 @@ impl Panel {
         let want_devices = self.kind == Kind::Bluetooth;
         let monitor = self.monitor;
         let toggles = self.toggles;
-        spawn_fetch(self.popup.hwnd, self.tx.clone(), move || Fetched {
+        let job: Job = Box::new(move || Fetched {
             toggles,
             from_toggle: false,
             radios: radios::states(),
             devices: if want_devices { Some(bluetooth::paired()) } else { None },
             brightness: if with_brightness { Some(brightness::read(monitor)) } else { None },
         });
+        spawn_jobs(self.popup.hwnd, self.tx.clone(), [job]);
     }
 
     fn show(&mut self, anchor: RECT) {
@@ -397,7 +407,12 @@ impl Panel {
         self.toggles += 1;
         self.toggling += 1;
         let toggles = self.toggles;
-        spawn_fetch(self.popup.hwnd, self.tx.clone(), move || {
+        let toggler = self.toggler.get_or_insert_with(|| {
+            let (jobs, queue) = channel();
+            spawn_jobs(self.popup.hwnd, self.tx.clone(), queue);
+            jobs
+        });
+        let _ = toggler.send(Box::new(move || {
             radios::set(kind, !on);
             Fetched {
                 toggles,
@@ -406,7 +421,7 @@ impl Panel {
                 devices: if want_devices { Some(bluetooth::paired()) } else { None },
                 brightness: None,
             }
-        });
+        }));
     }
 
     fn mouse_down(&mut self, x: f32, y: f32) {
@@ -647,5 +662,24 @@ impl Panel {
     fn paint(&mut self) -> Result<()> {
         let (items, _) = self.layout()?;
         self.popup.paint_items(&items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_run_one_at_a_time_in_order() {
+        let (tx, rx) = channel();
+        let jobs = (1..=3u32).map(|n| -> Job {
+            Box::new(move || {
+                // The first is the slowest: side by side it would finish last.
+                std::thread::sleep(std::time::Duration::from_millis(60 / n as u64));
+                Fetched { toggles: n, from_toggle: true, radios: RadioStates::default(), devices: None, brightness: None }
+            })
+        });
+        spawn_jobs(HWND::default(), tx, jobs.collect::<Vec<_>>());
+        assert_eq!(rx.iter().map(|f| f.toggles).collect::<Vec<_>>(), [1, 2, 3]);
     }
 }

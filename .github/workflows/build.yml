@@ -12,9 +12,6 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    # Tags every version and publishes milestones.
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v5
 
@@ -55,6 +52,21 @@ jobs:
           name: betterui
           path: target/release/betterui.exe
 
+  # Tag every version and publish milestones. A job of its own, only after a
+  # merge, so no pull request or build script ever runs with write access.
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: betterui
+
       - name: Read version from Cargo.toml
         id: version
         shell: bash
@@ -76,14 +88,14 @@ jobs:
       # release with the exe; for the versions in between, the exe is in this
       # run's "betterui" artifact. 0.0.x releases were pre-releases.
       - name: Tag v${{ steps.version.outputs.version }}
-        if: github.event_name == 'push' && steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'false'
+        if: steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'false'
         shell: bash
         run: |
           git tag "v${{ steps.version.outputs.version }}" "$GITHUB_SHA"
           git push origin "v${{ steps.version.outputs.version }}"
 
       - name: Publish release v${{ steps.version.outputs.version }}
-        if: github.event_name == 'push' && steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'true'
+        if: steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
@@ -95,7 +107,7 @@ jobs:
             Built from ${{ github.sha }}.
 
             Code signing policy: ${{ github.server_url }}/${{ github.repository }}#code-signing-policy
-          files: target/release/betterui.exe
+          files: betterui.exe
 
   # Launch the built exe on a real Windows desktop: the Start with Windows
   # setting, that it keeps running, and that the watchdog brings the taskbar
