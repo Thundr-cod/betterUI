@@ -650,62 +650,41 @@ pub fn dock_items(pins: &[Pin], windows: &[AppWindow]) -> Vec<DockItem> {
     let shared = shared_folders();
     let pin_folders: Vec<Option<String>> = pins.iter().map(|p| app_folder(&p.exe, &shared)).collect();
     for w in windows {
-        // Store apps in the shared host exe are told apart by app id (below).
-        let key_exe = if is_store_host(&w.exe) { String::new() } else { w.exe.clone() };
-        if !key_exe.is_empty() {
-            if let Some(item) = items.iter_mut().find(|i| i.exe == key_exe) {
-                item.windows.push(w.hwnd);
-                continue;
-            }
+        // Store apps in the shared host exe are told apart by app id: their
+        // Apps-folder address launches (and pins) them.
+        let exe = if is_store_host(&w.exe) { "" } else { w.exe.as_str() };
+        let launch = if exe.is_empty() {
+            w.app_id.as_ref().map(|id| format!("shell:AppsFolder\\{id}"))
+        } else {
+            Some(w.exe.clone())
+        };
+        let family = launch.as_deref().and_then(package_family);
+        // `items` starts with the pins, so a pin's index is its item's.
+        let found = items
+            .iter()
+            .position(|i| !exe.is_empty() && i.exe == exe)
             // A Store app: match by package, since an update moves it to a
             // new versioned folder.
-            if let Some(family) = package_family(&key_exe) {
-                if let Some(i) = pins.iter().position(|p| p.family.as_deref() == Some(family.as_str())) {
-                    items[i].windows.push(w.hwnd);
-                    continue;
-                }
-            }
+            .or_else(|| pins.iter().position(|p| family.is_some() && p.family == family))
+            .or_else(|| items.iter().position(|i| !i.pinned && launch.is_some() && i.launch == launch))
             // A window from another exe of a pinned app's install, e.g.
             // Discord.exe under a pin to Discord's Update.exe launcher, or
             // steamwebhelper.exe under a pin to steam.exe. The most specific
             // (deepest) matching install folder wins.
-            let best = pin_folders
-                .iter()
-                .enumerate()
-                .filter_map(|(i, f)| f.as_ref().filter(|f| window_matches_pin(&key_exe, &pins[i], f)).map(|f| (i, f.len())))
-                .max_by_key(|&(_, len)| len)
-                .map(|(i, _)| i);
-            if let Some(i) = best {
-                items[i].windows.push(w.hwnd);
-                continue;
-            }
+            .or_else(|| {
+                let folders = pin_folders.iter().enumerate().filter_map(|(i, f)| Some((i, f.as_ref()?)));
+                folders.filter(|(i, f)| window_matches_pin(exe, &pins[*i], f)).max_by_key(|(_, f)| f.len()).map(|(i, _)| i)
+            });
+        match found {
+            Some(i) => items[i].windows.push(w.hwnd),
+            None => items.push(DockItem {
+                name: if exe.is_empty() { window_title(w.hwnd) } else { cached_app_name(exe) },
+                launch,
+                exe: exe.to_string(),
+                windows: vec![w.hwnd],
+                pinned: false,
+            }),
         }
-        // A Store app in the shared host: its pin is found by package, and
-        // its Apps-folder address launches (and pins) it.
-        let store_app = w.app_id.as_ref().filter(|_| key_exe.is_empty()).map(|id| format!("shell:AppsFolder\\{id}"));
-        if let Some(address) = &store_app {
-            let family = package_family(address);
-            if let Some(i) = pins.iter().position(|p| family.is_some() && p.family == family) {
-                items[i].windows.push(w.hwnd);
-                continue;
-            }
-            if let Some(item) = items.iter_mut().find(|i| !i.pinned && i.launch.as_ref() == Some(address)) {
-                item.windows.push(w.hwnd);
-                continue;
-            }
-        }
-        let name = if key_exe.is_empty() {
-            window_title(w.hwnd)
-        } else {
-            cached_app_name(&w.exe)
-        };
-        items.push(DockItem {
-            name,
-            launch: if key_exe.is_empty() { store_app } else { Some(w.exe.clone()) },
-            exe: key_exe,
-            windows: vec![w.hwnd],
-            pinned: false,
-        });
     }
     items
 }

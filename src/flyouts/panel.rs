@@ -275,22 +275,18 @@ impl Panel {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.popup.hwnd;
-                window::paint(hwnd, "panel", || self.paint());
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.popup.hwnd, "panel", || self.paint()),
             m if popup::wants_close(m, wp) => {
                 self.hide();
-                if m == WM_ACTIVATE { None } else { Some(LRESULT(0)) }
+                if m == WM_ACTIVATE {
+                    return None;
+                }
             }
             WM_PANEL_DATA => {
                 while let Ok(f) = self.rx.try_recv() {
                     self.fetching = false;
                     self.loaded = true;
-                    if f.from_toggle {
-                        self.toggling = self.toggling.saturating_sub(1);
-                    }
+                    self.toggling = self.toggling.saturating_sub(f.from_toggle as u32);
                     let current = f.toggles == self.toggles && (f.from_toggle || self.toggling == 0);
                     if current {
                         self.radios = f.radios;
@@ -307,7 +303,6 @@ impl Panel {
                     self.fit_height();
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_TIMER => {
                 if !self.sliders.dragging() {
@@ -315,21 +310,13 @@ impl Panel {
                     self.fetch(false);
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = window::client_point(lp);
                 self.mouse_down(x, y);
-                Some(LRESULT(0))
             }
-            WM_MOUSEMOVE => {
-                self.drag_to(window::client_point(lp).0);
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONUP => {
-                self.sliders.release();
-                Some(LRESULT(0))
-            }
+            WM_MOUSEMOVE => self.drag_to(window::client_point(lp).0),
+            WM_LBUTTONUP => self.sliders.release(),
             WM_MOUSEWHEEL => {
                 let (x, y) = window::wheel_point(self.popup.hwnd, lp);
                 let id = self.hits.iter().find_map(|(r, h)| match h {
@@ -338,13 +325,12 @@ impl Panel {
                     _ => None,
                 });
                 if let Some(id) = id {
-                    let v = self.value_of(id) + window::wheel_notches(wp) * 0.02;
-                    self.set_value(id, v);
+                    self.set_value(id, self.value_of(id) + window::wheel_notches(wp) * 0.02);
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            _ => return None,
         }
+        Some(LRESULT(0))
     }
 
     fn value_of(&self, id: SliderId) -> f32 {
@@ -521,8 +507,7 @@ impl Panel {
         let mut y = pad;
 
         // Header: title + switch
-        let title = gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?;
-        items.push(Item::Text(title, pad, y, FG));
+        items.push(Item::Text(gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?, pad, y, FG));
         if self.radios.bluetooth.is_some() {
             let sx = w - pad - 40.0 * s;
             self.switch(items, sx, y + 4.0 * s, self.radios.bluetooth == Some(true));
@@ -530,20 +515,15 @@ impl Panel {
         }
         y += 36.0 * s;
 
-        let message = if !self.loaded {
-            Some("Loading…")
-        } else if self.radios.bluetooth.is_none() {
-            Some("Bluetooth isn't available on this PC")
-        } else if self.radios.bluetooth == Some(false) {
-            Some("Turn on Bluetooth to use your devices")
-        } else if self.devices.is_empty() {
-            Some("No paired devices")
-        } else {
-            None
+        let message = match self.radios.bluetooth {
+            _ if !self.loaded => Some("Loading…"),
+            None => Some("Bluetooth isn't available on this PC"),
+            Some(false) => Some("Turn on Bluetooth to use your devices"),
+            Some(true) if self.devices.is_empty() => Some("No paired devices"),
+            Some(true) => None,
         };
         if let Some(m) = message {
-            let t = gfx.text(m, &self.fonts.text, 32.0 * s)?;
-            items.push(Item::Text(t, pad, y, DIM));
+            items.push(Item::Text(gfx.text(m, &self.fonts.text, 32.0 * s)?, pad, y, DIM));
             y += 36.0 * s;
         } else {
             for dev in self.devices.iter().take(MAX_DEVICES) {
@@ -568,8 +548,7 @@ impl Panel {
         items.push(Item::Rect(R::new(pad, y, inner, 1.0 * s), 0.0, FAINT));
         y += 6.0 * s;
         let row = R::new(pad, y, inner, 34.0 * s);
-        let t = gfx.text("Bluetooth settings", &self.fonts.text, row.h)?;
-        items.push(Item::Text(t, row.x + 10.0 * s, row.y, FG));
+        items.push(Item::Text(gfx.text("Bluetooth settings", &self.fonts.text, row.h)?, row.x + 10.0 * s, row.y, FG));
         let chev = gfx.text(ICON_CHEVRON, &self.fonts.icon_small, row.h)?;
         let cx = row.x + row.w - 10.0 * s - chev.width;
         items.push(Item::Text(chev, cx, row.y, DIM));

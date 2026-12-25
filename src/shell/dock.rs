@@ -31,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::slide::Slide;
 use crate::config::{Config, DockMode};
 use crate::flyouts::popup::open_uri;
+use crate::flyouts::settings;
 use crate::log;
 use crate::system::apps::{self, DockItem, Pin};
 use crate::ui::icon_loader::{Loader, Pixels, Request, Source};
@@ -93,19 +94,14 @@ struct Dock {
     pins: Vec<Pin>,
     items: Vec<DockItem>,
     signature: String,
-    mode: DockMode,
-    opacity: f32,
+    config: Config,
     accent: Color,
     dpi: u32,
-    /// The `dock_icon_size` setting.
-    icon_size: u32,
     /// The scale the letter font and icon bitmaps were made for.
     made_for_scale: f32,
     monitor: RECT,
-    width: i32,
-    height: i32,
-    base_x: i32,
-    base_y: i32,
+    /// Where the dock is when it's not hidden.
+    shown: RECT,
     /// Slides down below the screen edge when hidden.
     slide: Slide,
     /// Its right-click menu is open: stay in place under it.
@@ -113,9 +109,8 @@ struct Dock {
     covered: bool,
     ticks: u64,
     hovered: Option<usize>,
-    /// The Start button at the left end (setting `dock_start`), where it
-    /// was last drawn, and whether the mouse is over it.
-    start_button: bool,
+    /// Where the Start button (setting `dock_start`) was last drawn, and
+    /// whether the mouse is over it.
     start_slot: Option<R>,
     start_hovered: bool,
     slots: Vec<R>,
@@ -177,23 +172,17 @@ fn create_inner(config: &Config) -> Result<()> {
         pins: apps::load_pins(),
         items: Vec::new(),
         signature: String::new(),
-        mode: config.dock_mode,
-        opacity: dock_opacity(config.bar_opacity),
+        config: *config,
         accent: ui::accent(),
         dpi: 0,
-        icon_size: config.dock_icon_size,
         made_for_scale: 0.0,
         monitor: RECT::default(),
-        width: 0,
-        height: 0,
-        base_x: 0,
-        base_y: 0,
+        shown: RECT::default(),
         slide: Slide::new(hwnd, TIMER_ANIM),
         menu_open: false,
         covered: false,
         ticks: 0,
         hovered: None,
-        start_button: config.dock_start,
         start_slot: None,
         start_hovered: false,
         slots: Vec::new(),
@@ -202,7 +191,7 @@ fn create_inner(config: &Config) -> Result<()> {
     dock.refresh_items();
     dock.reposition();
     // Start hidden in auto-hide mode, shown otherwise.
-    if dock.mode == DockMode::AutoHide {
+    if dock.config.dock_mode == DockMode::AutoHide {
         dock.slide.jump(true, dock.hidden_offset());
     } else {
         unsafe {
@@ -262,7 +251,7 @@ impl Dock {
     /// How much bigger than its design size the dock is drawn: the display
     /// scale times the `dock_icon_size` setting.
     fn scale(&self) -> f32 {
-        self.dpi.max(96) as f32 / 96.0 * self.icon_size as f32 / ICON
+        self.dpi.max(96) as f32 / 96.0 * self.config.dock_icon_size as f32 / ICON
     }
 
     /// The icons' size in device pixels.
@@ -271,16 +260,12 @@ impl Dock {
     }
 
     fn hidden_offset(&self) -> f32 {
-        self.height as f32 + MARGIN * self.scale() + 2.0
+        self.size().1 as f32 + MARGIN * self.scale() + 2.0
     }
 
-    fn shown_rect(&self) -> RECT {
-        RECT {
-            left: self.base_x,
-            top: self.base_y,
-            right: self.base_x + self.width,
-            bottom: self.base_y + self.height,
-        }
+    /// Width and height in pixels.
+    fn size(&self) -> (i32, i32) {
+        (self.shown.right - self.shown.left, self.shown.bottom - self.shown.top)
     }
 
     fn on_start_button(&self, x: f32, y: f32) -> bool {
@@ -289,56 +274,38 @@ impl Dock {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.hwnd;
-                window::paint(hwnd, "dock", || {
-                    let started = Instant::now();
-                    let painted = self.paint();
-                    self.note_slow("paint", started);
-                    painted
-                });
-                Some(LRESULT(0))
-            }
-            WM_TIMER => {
-                match wp.0 {
-                    TIMER_POLL => self.poll(),
-                    TIMER_ANIM => self.animate(),
-                    _ => {}
-                }
-                Some(LRESULT(0))
-            }
-            WM_ICON_READY => {
-                self.icons_ready();
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.hwnd, "dock", || {
+                let started = Instant::now();
+                let painted = self.paint();
+                self.note_slow("paint", started);
+                painted
+            }),
+            WM_TIMER => match wp.0 {
+                TIMER_POLL => self.poll(),
+                TIMER_ANIM => self.animate(),
+                _ => {}
+            },
+            WM_ICON_READY => self.icons_ready(),
             WM_CONFIG_CHANGED => {
                 // Unreadable file: keep the current settings.
                 if let Some(c) = Config::load_checked() {
-                    self.opacity = dock_opacity(c.bar_opacity);
-                    backdrop::set_blur(self.hwnd, c.bar_blur);
                     // The poll timer slides the dock to match a new mode.
-                    self.mode = c.dock_mode;
-                    if c.dock_start != self.start_button {
+                    let old = std::mem::replace(&mut self.config, c);
+                    backdrop::set_blur(self.hwnd, c.bar_blur);
+                    if c.dock_start != old.dock_start {
                         self.show_start_button(c.dock_start);
                     }
-                    if c.dock_icon_size != self.icon_size {
-                        self.icon_size = c.dock_icon_size;
+                    if c.dock_icon_size != old.dock_icon_size {
                         self.reposition();
-                        let settings = crate::flyouts::settings::From::Dock;
-                        crate::flyouts::settings::edge_moved(settings, self.monitor, self.base_y);
+                        settings::edge_moved(settings::From::Dock, self.monitor, self.shown.top);
                     }
                     self.invalidate();
                 }
-                Some(LRESULT(0))
             }
-            WM_DISPLAYCHANGE | WM_DPICHANGED => {
-                self.reposition();
-                Some(LRESULT(0))
-            }
+            WM_DISPLAYCHANGE | WM_DPICHANGED => self.reposition(),
             WM_UNMINIMIZE => {
                 window::unminimize(self.hwnd);
                 self.reposition();
-                Some(LRESULT(0))
             }
             WM_LBUTTONUP => {
                 let (x, y) = window::client_point(lp);
@@ -347,17 +314,16 @@ impl Dock {
                 } else if let Some(i) = self.slot_at(x, y) {
                     self.click(i);
                 }
-                Some(LRESULT(0))
             }
             WM_MBUTTONUP => {
                 let (x, y) = window::client_point(lp);
                 if let Some(path) = self.slot_at(x, y).and_then(|i| self.items[i].launch.clone()) {
                     open_uri(&path);
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            _ => return None,
         }
+        Some(LRESULT(0))
     }
 
     fn slot_at(&self, x: f32, y: f32) -> Option<usize> {
@@ -456,7 +422,7 @@ impl Dock {
         let s = self.scale();
         let n = self.items.len().max(1) as f32;
         let has_sep = self.items.iter().any(|i| i.pinned) && self.items.iter().any(|i| !i.pinned);
-        let start = if self.start_button { SLOT * s } else { 0.0 };
+        let start = if self.config.dock_start { SLOT * s } else { 0.0 };
         2.0 * PAD * s + start + n * SLOT * s + if has_sep { SEP * s } else { 0.0 }
     }
 
@@ -482,26 +448,27 @@ impl Dock {
             self.made_for_scale = s;
         }
         self.monitor = m.rect;
-        self.width = self.layout_width().round() as i32;
-        self.height = ((SLOT + 2.0 * PAD) * s).round() as i32;
-        let mw = self.monitor.right - self.monitor.left;
-        self.base_x = self.monitor.left + (mw - self.width) / 2;
-        self.base_y = self.monitor.bottom - self.height - (MARGIN * s).round() as i32;
+        let width = self.layout_width().round() as i32;
+        let height = ((SLOT + 2.0 * PAD) * s).round() as i32;
+        let left = m.rect.left + (m.rect.right - m.rect.left - width) / 2;
+        let bottom = m.rect.bottom - (MARGIN * s).round() as i32;
+        self.shown = RECT { left, top: bottom - height, right: left + width, bottom };
         self.slide.resized(self.hidden_offset());
-        self.gfx.resize(self.width as u32, self.height as u32);
+        self.gfx.resize(width as u32, height as u32);
         self.apply_offset();
         self.invalidate();
     }
 
     fn apply_offset(&self) {
+        let (width, height) = self.size();
         unsafe {
             let _ = SetWindowPos(
                 self.hwnd,
                 HWND_TOPMOST,
-                self.base_x,
-                self.base_y + self.slide.offset.round() as i32,
-                self.width,
-                self.height,
+                self.shown.left,
+                self.shown.top + self.slide.offset.round() as i32,
+                width,
+                height,
                 window::move_flags(self.menu_open),
             );
         }
@@ -518,10 +485,9 @@ impl Dock {
         if self.ticks.is_multiple_of(10) {
             self.refresh_items();
         }
-        if self.mode == DockMode::Smart && self.ticks.is_multiple_of(3) {
+        if self.config.dock_mode == DockMode::Smart && self.ticks.is_multiple_of(3) {
             let started = Instant::now();
-            let dock = self.shown_rect();
-            self.covered = apps::any_window_overlaps(&dock);
+            self.covered = apps::any_window_overlaps(&self.shown);
             self.note_slow("checking for covering windows", started);
         }
 
@@ -529,7 +495,7 @@ impl Dock {
         unsafe {
             let _ = GetCursorPos(&mut cursor);
         }
-        let dock = self.shown_rect();
+        let dock = self.shown;
         let visible = self.slide.shown(self.hidden_offset());
         let in_x = cursor.x >= self.monitor.left && cursor.x < self.monitor.right;
         let at_edge = in_x
@@ -548,7 +514,7 @@ impl Dock {
         } else if self.menu_open {
             visible
         } else {
-            match self.mode {
+            match self.config.dock_mode {
                 DockMode::Always => true,
                 DockMode::AutoHide => at_edge || over,
                 DockMode::Smart => !self.covered || at_edge || over,
@@ -560,8 +526,8 @@ impl Dock {
             return; // the icon the menu is for stays highlighted
         }
         // Hover highlight
-        let lx = (cursor.x - self.base_x) as f32;
-        let ly = (cursor.y - (self.base_y + self.slide.offset.round() as i32)) as f32;
+        let lx = (cursor.x - dock.left) as f32;
+        let ly = (cursor.y - (dock.top + self.slide.offset.round() as i32)) as f32;
         let hovered = if visible { self.slot_at(lx, ly) } else { None };
         let start_hovered = visible && self.on_start_button(lx, ly);
         if hovered != self.hovered || start_hovered != self.start_hovered {
@@ -622,11 +588,12 @@ impl Dock {
             }
             menu.separator();
         }
-        menu.check(MENU_MODE_SMART, "Hide dock when a window covers it", self.mode == DockMode::Smart);
-        menu.check(MENU_MODE_AUTOHIDE, "Auto-hide dock", self.mode == DockMode::AutoHide);
-        menu.check(MENU_MODE_ALWAYS, "Always show dock", self.mode == DockMode::Always);
+        let mode = self.config.dock_mode;
+        menu.check(MENU_MODE_SMART, "Hide dock when a window covers it", mode == DockMode::Smart);
+        menu.check(MENU_MODE_AUTOHIDE, "Auto-hide dock", mode == DockMode::AutoHide);
+        menu.check(MENU_MODE_ALWAYS, "Always show dock", mode == DockMode::Always);
         menu.separator();
-        menu.check(MENU_START_BUTTON, "Show Start button", self.start_button);
+        menu.check(MENU_START_BUTTON, "Show Start button", self.config.dock_start);
         menu.separator();
         menu.item(MENU_SETTINGS, "Settings…");
         self.menu_open = true;
@@ -656,10 +623,9 @@ impl Dock {
             }
             MENU_SETTINGS => self.open_settings(),
             MENU_START_BUTTON => {
-                self.start_button = !self.start_button;
-                let on = self.start_button;
+                let on = !self.config.dock_start;
                 Config::update(|c| c.dock_start = on);
-                crate::flyouts::settings::config_changed();
+                settings::config_changed();
                 self.show_start_button(on);
             }
             id @ (MENU_MODE_SMART | MENU_MODE_AUTOHIDE | MENU_MODE_ALWAYS) => {
@@ -668,9 +634,9 @@ impl Dock {
                     MENU_MODE_ALWAYS => DockMode::Always,
                     _ => DockMode::Smart,
                 };
-                self.mode = mode;
+                self.config.dock_mode = mode;
                 Config::update(|c| c.dock_mode = mode);
-                crate::flyouts::settings::config_changed();
+                settings::config_changed();
             }
             _ => {}
         }
@@ -682,13 +648,13 @@ impl Dock {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
         }
-        let top = self.shown_rect().top;
+        let top = self.shown.top;
         let anchor = RECT { left: pt.x, top, right: pt.x, bottom: top };
-        crate::flyouts::settings::open(anchor, crate::flyouts::settings::From::Dock);
+        settings::open(anchor, settings::From::Dock);
     }
 
     fn show_start_button(&mut self, on: bool) {
-        self.start_button = on;
+        self.config.dock_start = on;
         if !on {
             self.start_slot = None;
         }
@@ -725,16 +691,17 @@ impl Dock {
     // ---- Drawing ------------------------------------------------------------
 
     fn paint(&mut self) -> Result<()> {
-        if self.width <= 0 || self.height <= 0 {
+        let (width, height) = self.size();
+        if width <= 0 || height <= 0 {
             return Ok(());
         }
         let s = self.scale();
-        let frame = self.gfx.begin(self.hwnd, self.width as u32, self.height as u32)?;
+        let frame = self.gfx.begin(self.hwnd, width as u32, height as u32)?;
         if self.gfx.generation != self.bitmap_generation {
             self.bitmaps.clear();
             self.bitmap_generation = self.gfx.generation;
         }
-        frame.round_rect(0.0, 0.0, self.width as f32, self.height as f32, 0.0, panel_bg(self.opacity));
+        frame.round_rect(0.0, 0.0, width as f32, height as f32, 0.0, panel_bg(dock_opacity(self.config.bar_opacity)));
 
         let fg = unsafe { GetForegroundWindow() };
         let icon_px = self.icon_px();
@@ -742,7 +709,7 @@ impl Dock {
         let mut x = PAD * s;
         let y = PAD * s;
         self.start_slot = None;
-        if self.start_button {
+        if self.config.dock_start {
             let slot = R::new(x, y, SLOT * s, SLOT * s);
             if self.start_hovered {
                 frame.round_rect(slot.x + 2.0 * s, slot.y, slot.w - 4.0 * s, slot.h, 10.0 * s, FAINT);
