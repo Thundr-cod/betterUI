@@ -374,8 +374,7 @@ fn shortcut_app_id(link: &IShellLinkW) -> String {
 }
 
 fn explorer_exe() -> String {
-    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    format!("{windir}\\explorer.exe").to_lowercase()
+    format!("{}\\explorer.exe", super::windows_dir()).to_lowercase()
 }
 
 /// Folders that hold many unrelated apps, so sharing one says nothing.
@@ -395,8 +394,7 @@ fn shared_folders() -> Vec<String> {
 /// The folder an app is installed in, if it's specific to that app (not
 /// Windows itself, Program Files, AppData and the like).
 fn app_folder(exe: &str, shared: &[String]) -> Option<String> {
-    let windir = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
-    app_folder_in(exe, shared, &windir)
+    app_folder_in(exe, shared, &super::windows_dir())
 }
 
 fn app_folder_in(exe: &str, shared: &[String], windir: &str) -> Option<String> {
@@ -576,11 +574,11 @@ pub fn load_pins() -> Vec<Pin> {
         fs::read_to_string(&file)
     });
     let paths: Vec<String> = match read {
-        Ok(text) => text
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .collect(),
+        Ok(text) => {
+            // Readable again (the dock was turned off and on): pins can be saved.
+            PINS_UNREADABLE.store(false, std::sync::atomic::Ordering::Relaxed);
+            text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty() && !l.starts_with('#')).collect()
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let imported = taskbar_pins();
             save_pin_paths(&imported);
@@ -600,9 +598,7 @@ pub fn load_pins() -> Vec<Pin> {
         save_pins(&pins);
     }
     for p in &pins {
-        // File names only, so the log doesn't carry the user name or paths.
-        let file = |p: &str| Path::new(p).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-        let (pin, exe) = (file(&p.path), file(&p.exe));
+        let (pin, exe) = (crate::log::file_name(&p.path), crate::log::file_name(&p.exe));
         // A pin to an exe that is that exe says nothing, nor does a Store
         // app's (no exe); log only shortcuts and lookups.
         if p.squirrel_app.is_none() && (pin.eq_ignore_ascii_case(&exe) || exe.is_empty()) {
@@ -614,7 +610,7 @@ pub fn load_pins() -> Vec<Pin> {
     pins
 }
 
-/// Set when dock_pins.txt exists but couldn't be read: the dock then starts
+/// Set while dock_pins.txt exists but couldn't be read: the dock then starts
 /// with no pins, and saving that would wipe the user's list.
 static PINS_UNREADABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -654,62 +650,41 @@ pub fn dock_items(pins: &[Pin], windows: &[AppWindow]) -> Vec<DockItem> {
     let shared = shared_folders();
     let pin_folders: Vec<Option<String>> = pins.iter().map(|p| app_folder(&p.exe, &shared)).collect();
     for w in windows {
-        // Store apps in the shared host exe are told apart by app id (below).
-        let key_exe = if is_store_host(&w.exe) { String::new() } else { w.exe.clone() };
-        if !key_exe.is_empty() {
-            if let Some(item) = items.iter_mut().find(|i| i.exe == key_exe) {
-                item.windows.push(w.hwnd);
-                continue;
-            }
+        // Store apps in the shared host exe are told apart by app id: their
+        // Apps-folder address launches (and pins) them.
+        let exe = if is_store_host(&w.exe) { "" } else { w.exe.as_str() };
+        let launch = if exe.is_empty() {
+            w.app_id.as_ref().map(|id| format!("shell:AppsFolder\\{id}"))
+        } else {
+            Some(w.exe.clone())
+        };
+        let family = launch.as_deref().and_then(package_family);
+        // `items` starts with the pins, so a pin's index is its item's.
+        let found = items
+            .iter()
+            .position(|i| !exe.is_empty() && i.exe == exe)
             // A Store app: match by package, since an update moves it to a
             // new versioned folder.
-            if let Some(family) = package_family(&key_exe) {
-                if let Some(i) = pins.iter().position(|p| p.family.as_deref() == Some(family.as_str())) {
-                    items[i].windows.push(w.hwnd);
-                    continue;
-                }
-            }
+            .or_else(|| pins.iter().position(|p| family.is_some() && p.family == family))
+            .or_else(|| items.iter().position(|i| !i.pinned && launch.is_some() && i.launch == launch))
             // A window from another exe of a pinned app's install, e.g.
             // Discord.exe under a pin to Discord's Update.exe launcher, or
             // steamwebhelper.exe under a pin to steam.exe. The most specific
             // (deepest) matching install folder wins.
-            let best = pin_folders
-                .iter()
-                .enumerate()
-                .filter_map(|(i, f)| f.as_ref().filter(|f| window_matches_pin(&key_exe, &pins[i], f)).map(|f| (i, f.len())))
-                .max_by_key(|&(_, len)| len)
-                .map(|(i, _)| i);
-            if let Some(i) = best {
-                items[i].windows.push(w.hwnd);
-                continue;
-            }
+            .or_else(|| {
+                let folders = pin_folders.iter().enumerate().filter_map(|(i, f)| Some((i, f.as_ref()?)));
+                folders.filter(|(i, f)| window_matches_pin(exe, &pins[*i], f)).max_by_key(|(_, f)| f.len()).map(|(i, _)| i)
+            });
+        match found {
+            Some(i) => items[i].windows.push(w.hwnd),
+            None => items.push(DockItem {
+                name: if exe.is_empty() { window_title(w.hwnd) } else { cached_app_name(exe) },
+                launch,
+                exe: exe.to_string(),
+                windows: vec![w.hwnd],
+                pinned: false,
+            }),
         }
-        // A Store app in the shared host: its pin is found by package, and
-        // its Apps-folder address launches (and pins) it.
-        let store_app = w.app_id.as_ref().filter(|_| key_exe.is_empty()).map(|id| format!("shell:AppsFolder\\{id}"));
-        if let Some(address) = &store_app {
-            let family = package_family(address);
-            if let Some(i) = pins.iter().position(|p| family.is_some() && p.family == family) {
-                items[i].windows.push(w.hwnd);
-                continue;
-            }
-            if let Some(item) = items.iter_mut().find(|i| !i.pinned && i.launch.as_ref() == Some(address)) {
-                item.windows.push(w.hwnd);
-                continue;
-            }
-        }
-        let name = if key_exe.is_empty() {
-            window_title(w.hwnd)
-        } else {
-            cached_app_name(&w.exe)
-        };
-        items.push(DockItem {
-            name,
-            launch: if key_exe.is_empty() { store_app } else { Some(w.exe.clone()) },
-            exe: key_exe,
-            windows: vec![w.hwnd],
-            pinned: false,
-        });
     }
     items
 }
@@ -763,8 +738,8 @@ pub fn any_window_overlaps(area: &RECT) -> bool {
     })
 }
 
-/// Is one of betterUI's flyouts (audio, Bluetooth, control center, tray)
-/// in front? The bars and the dock themselves don't count: the bar becomes
+/// Is one of betterUI's flyouts (audio, Bluetooth, control center, tray,
+/// settings) in front? The bars and the dock themselves don't count: the bar becomes
 /// the foreground window when its right-click menu opens, and that must not
 /// keep it from hiding.
 pub fn own_flyout_in_front() -> bool {
@@ -774,7 +749,7 @@ pub fn own_flyout_in_front() -> bool {
         window_pid(fg) == GetCurrentProcessId()
             && matches!(
                 class_name(fg).as_str(),
-                "betterUI.AudioFlyout" | "betterUI.Panel" | "betterUI.TrayFlyout"
+                "betterUI.AudioFlyout" | "betterUI.Panel" | "betterUI.TrayFlyout" | "betterUI.SettingsFlyout"
             )
     }
 }

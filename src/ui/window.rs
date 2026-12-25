@@ -21,7 +21,8 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, GetCursorPos, IsIconic,
     LoadCursorW, LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, ShowWindow, TrackPopupMenu, HMENU, IDC_ARROW,
-    MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+    MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, SET_WINDOW_POS_FLAGS,
+    SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
     TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_ERASEBKGND, WM_SIZE, WNDCLASSW, WNDPROC, WS_POPUP,
 };
 
@@ -142,6 +143,12 @@ pub fn monitor_info(hmon: HMONITOR) -> Option<Monitor> {
     }
 }
 
+/// How to move the bar or the dock: without taking focus, and without rising
+/// above its own right-click menu if that's open.
+pub fn move_flags(menu_open: bool) -> SET_WINDOW_POS_FLAGS {
+    if menu_open { SWP_NOACTIVATE | SWP_NOZORDER } else { SWP_NOACTIVATE }
+}
+
 pub fn invalidate(hwnd: HWND) {
     unsafe {
         let _ = InvalidateRect(hwnd, None, false);
@@ -253,7 +260,9 @@ impl Menu {
     }
 
     /// Show the menu at the mouse and wait for a choice: the chosen item's
-    /// id, or 0 if the menu was dismissed.
+    /// id, or 0 if the menu was dismissed. Messages keep arriving while it
+    /// waits, so call it with the owner's state not borrowed: the owner's
+    /// window procedure drops those it can't handle.
     pub fn track(self, owner: HWND) -> usize {
         unsafe {
             let mut pt = POINT::default();

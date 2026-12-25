@@ -180,30 +180,7 @@ pub fn restore_and_settle() {
         }
         let state = get_state();
         for hwnd in taskbar_windows() {
-            let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
-            let parked = parked_off_screen(hwnd);
-            if step == 0 || (!visible || parked) {
-                crate::log::write(&format!(
-                    "taskbar check {step}: visible={visible} off-screen={parked} cloaked={} auto-hide state={state:#x} (original {original:?})",
-                    crate::system::apps::is_cloaked(hwnd)
-                ));
-            }
-            if !visible {
-                unsafe {
-                    let _ = ShowWindow(hwnd, SW_SHOWNA);
-                }
-                actions.push("shown");
-            }
-            // Left parked below the screen (where auto-hide slides it) although
-            // auto-hide is off: switch auto-hide on and off again so Explorer
-            // slides it back into place.
-            if parked && original.map(|o| o & ABS_AUTOHIDE == 0).unwrap_or(false) {
-                let o = original.unwrap_or(0);
-                set_state(o | ABS_AUTOHIDE);
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                set_state(o);
-                actions.push("slid back");
-            }
+            check_taskbar(hwnd, step, state, original, &mut actions);
         }
         if let Some(original) = original {
             if get_state() != original {
@@ -223,6 +200,35 @@ pub fn restore_and_settle() {
     if !actions.is_empty() {
         actions.dedup();
         crate::log::write(&format!("Explorer hid the taskbar again after it was restored; fixed it ({})", actions.join(", ")));
+    }
+}
+
+/// One check of one taskbar window while a restore settles: show it if it's
+/// hidden, slide it back if it's parked off screen. What was done is added
+/// to `actions`.
+fn check_taskbar(hwnd: HWND, step: u32, state: u32, original: Option<u32>, actions: &mut Vec<&str>) {
+    let visible = unsafe { IsWindowVisible(hwnd).as_bool() };
+    let parked = parked_off_screen(hwnd);
+    if step == 0 || !visible || parked {
+        crate::log::write(&format!(
+            "taskbar check {step}: visible={visible} off-screen={parked} cloaked={} auto-hide state={state:#x} (original {original:?})",
+            crate::system::apps::is_cloaked(hwnd)
+        ));
+    }
+    if !visible {
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNA);
+        }
+        actions.push("shown");
+    }
+    // Left parked below the screen (where auto-hide slides it) although
+    // auto-hide is off: switch auto-hide on and off again so Explorer
+    // slides it back into place.
+    if let Some(o) = original.filter(|o| parked && o & ABS_AUTOHIDE == 0) {
+        set_state(o | ABS_AUTOHIDE);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        set_state(o);
+        actions.push("slid back");
     }
 }
 

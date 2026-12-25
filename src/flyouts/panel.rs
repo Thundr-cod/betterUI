@@ -75,6 +75,9 @@ struct Fetched {
     brightness: Option<Option<f32>>,
 }
 
+/// A radio switch to make on the toggle thread.
+type Job = Box<dyn FnOnce() -> Fetched + Send>;
+
 struct Fonts {
     text: IDWriteTextFormat,
     bold: IDWriteTextFormat,
@@ -91,6 +94,10 @@ struct Panel {
     audio: Option<Audio>,
     tx: Sender<Fetched>,
     rx: Receiver<Fetched>,
+    /// The thread that switches radios, started by the first click. One
+    /// thread, so quick clicks are carried out in the order they were made
+    /// and the last one wins.
+    toggler: Option<Sender<Job>>,
     fetching: bool,
     /// Radio toggles started, and how many are still running. A plain
     /// refresh that started before a toggle, or runs during one, may read
@@ -122,6 +129,8 @@ pub fn toggle(kind: Kind, anchor: RECT, notify: HWND, bar_opacity: u32) {
         return;
     }
     window::with_state(&PANEL, |p| {
+        // The bar that opened it now: bars are remade when monitors change.
+        p.notify = notify;
         if p.popup.visible() && p.kind == kind {
             p.hide();
         } else {
@@ -151,6 +160,7 @@ fn ensure_created(notify: HWND) -> Result<()> {
         audio: Audio::new().ok(),
         tx,
         rx,
+        toggler: None,
         fetching: false,
         toggles: 0,
         toggling: 0,
@@ -183,18 +193,19 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
     window::dispatch(&PANEL, hwnd, msg, wp, lp, Panel::handle)
 }
 
-/// Run `work` on a background thread (with COM ready for the WinRT calls)
-/// and post the result back to the panel window.
-fn spawn_fetch(hwnd: HWND, tx: Sender<Fetched>, work: impl FnOnce() -> Fetched + Send + 'static) {
+/// Run `jobs` one after another on a background thread (with COM ready for
+/// the WinRT calls) and post each result back to the panel window.
+fn spawn_jobs(hwnd: HWND, tx: Sender<Fetched>, jobs: impl IntoIterator<Item = Job> + Send + 'static) {
     let hwnd_raw = hwnd.0 as isize;
     std::thread::spawn(move || {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        let result = work();
-        let _ = tx.send(result);
-        unsafe {
-            let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_PANEL_DATA, WPARAM(0), LPARAM(0));
+        for job in jobs {
+            let _ = tx.send(job());
+            unsafe {
+                let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_PANEL_DATA, WPARAM(0), LPARAM(0));
+            }
         }
     });
 }
@@ -219,13 +230,14 @@ impl Panel {
         let want_devices = self.kind == Kind::Bluetooth;
         let monitor = self.monitor;
         let toggles = self.toggles;
-        spawn_fetch(self.popup.hwnd, self.tx.clone(), move || Fetched {
+        let job: Job = Box::new(move || Fetched {
             toggles,
             from_toggle: false,
             radios: radios::states(),
             devices: if want_devices { Some(bluetooth::paired()) } else { None },
             brightness: if with_brightness { Some(brightness::read(monitor)) } else { None },
         });
+        spawn_jobs(self.popup.hwnd, self.tx.clone(), [job]);
     }
 
     fn show(&mut self, anchor: RECT) {
@@ -263,22 +275,18 @@ impl Panel {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.popup.hwnd;
-                window::paint(hwnd, "panel", || self.paint());
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.popup.hwnd, "panel", || self.paint()),
             m if popup::wants_close(m, wp) => {
                 self.hide();
-                if m == WM_ACTIVATE { None } else { Some(LRESULT(0)) }
+                if m == WM_ACTIVATE {
+                    return None;
+                }
             }
             WM_PANEL_DATA => {
                 while let Ok(f) = self.rx.try_recv() {
                     self.fetching = false;
                     self.loaded = true;
-                    if f.from_toggle {
-                        self.toggling = self.toggling.saturating_sub(1);
-                    }
+                    self.toggling = self.toggling.saturating_sub(f.from_toggle as u32);
                     let current = f.toggles == self.toggles && (f.from_toggle || self.toggling == 0);
                     if current {
                         self.radios = f.radios;
@@ -295,29 +303,20 @@ impl Panel {
                     self.fit_height();
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_TIMER => {
                 if !self.sliders.dragging() {
-                    self.volume =self.audio.as_ref().and_then(|a| a.level(Flow::Output));
+                    self.volume = self.audio.as_ref().and_then(|a| a.level(Flow::Output));
                     self.fetch(false);
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = window::client_point(lp);
                 self.mouse_down(x, y);
-                Some(LRESULT(0))
             }
-            WM_MOUSEMOVE => {
-                self.drag_to(window::client_point(lp).0);
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONUP => {
-                self.sliders.release();
-                Some(LRESULT(0))
-            }
+            WM_MOUSEMOVE => self.drag_to(window::client_point(lp).0),
+            WM_LBUTTONUP => self.sliders.release(),
             WM_MOUSEWHEEL => {
                 let (x, y) = window::wheel_point(self.popup.hwnd, lp);
                 let id = self.hits.iter().find_map(|(r, h)| match h {
@@ -326,13 +325,12 @@ impl Panel {
                     _ => None,
                 });
                 if let Some(id) = id {
-                    let v = self.value_of(id) + window::wheel_notches(wp) * 0.02;
-                    self.set_value(id, v);
+                    self.set_value(id, self.value_of(id) + window::wheel_notches(wp) * 0.02);
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            _ => return None,
         }
+        Some(LRESULT(0))
     }
 
     fn value_of(&self, id: SliderId) -> f32 {
@@ -395,7 +393,12 @@ impl Panel {
         self.toggles += 1;
         self.toggling += 1;
         let toggles = self.toggles;
-        spawn_fetch(self.popup.hwnd, self.tx.clone(), move || {
+        let toggler = self.toggler.get_or_insert_with(|| {
+            let (jobs, queue) = channel();
+            spawn_jobs(self.popup.hwnd, self.tx.clone(), queue);
+            jobs
+        });
+        let _ = toggler.send(Box::new(move || {
             radios::set(kind, !on);
             Fetched {
                 toggles,
@@ -404,7 +407,7 @@ impl Panel {
                 devices: if want_devices { Some(bluetooth::paired()) } else { None },
                 brightness: None,
             }
-        });
+        }));
     }
 
     fn mouse_down(&mut self, x: f32, y: f32) {
@@ -504,8 +507,7 @@ impl Panel {
         let mut y = pad;
 
         // Header: title + switch
-        let title = gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?;
-        items.push(Item::Text(title, pad, y, FG));
+        items.push(Item::Text(gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?, pad, y, FG));
         if self.radios.bluetooth.is_some() {
             let sx = w - pad - 40.0 * s;
             self.switch(items, sx, y + 4.0 * s, self.radios.bluetooth == Some(true));
@@ -513,20 +515,15 @@ impl Panel {
         }
         y += 36.0 * s;
 
-        let message = if !self.loaded {
-            Some("Loading…")
-        } else if self.radios.bluetooth.is_none() {
-            Some("Bluetooth isn't available on this PC")
-        } else if self.radios.bluetooth == Some(false) {
-            Some("Turn on Bluetooth to use your devices")
-        } else if self.devices.is_empty() {
-            Some("No paired devices")
-        } else {
-            None
+        let message = match self.radios.bluetooth {
+            _ if !self.loaded => Some("Loading…"),
+            None => Some("Bluetooth isn't available on this PC"),
+            Some(false) => Some("Turn on Bluetooth to use your devices"),
+            Some(true) if self.devices.is_empty() => Some("No paired devices"),
+            Some(true) => None,
         };
         if let Some(m) = message {
-            let t = gfx.text(m, &self.fonts.text, 32.0 * s)?;
-            items.push(Item::Text(t, pad, y, DIM));
+            items.push(Item::Text(gfx.text(m, &self.fonts.text, 32.0 * s)?, pad, y, DIM));
             y += 36.0 * s;
         } else {
             for dev in self.devices.iter().take(MAX_DEVICES) {
@@ -551,8 +548,7 @@ impl Panel {
         items.push(Item::Rect(R::new(pad, y, inner, 1.0 * s), 0.0, FAINT));
         y += 6.0 * s;
         let row = R::new(pad, y, inner, 34.0 * s);
-        let t = gfx.text("Bluetooth settings", &self.fonts.text, row.h)?;
-        items.push(Item::Text(t, row.x + 10.0 * s, row.y, FG));
+        items.push(Item::Text(gfx.text("Bluetooth settings", &self.fonts.text, row.h)?, row.x + 10.0 * s, row.y, FG));
         let chev = gfx.text(ICON_CHEVRON, &self.fonts.icon_small, row.h)?;
         let cx = row.x + row.w - 10.0 * s - chev.width;
         items.push(Item::Text(chev, cx, row.y, DIM));
@@ -645,5 +641,24 @@ impl Panel {
     fn paint(&mut self) -> Result<()> {
         let (items, _) = self.layout()?;
         self.popup.paint_items(&items)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_run_one_at_a_time_in_order() {
+        let (tx, rx) = channel();
+        let jobs = (1..=3u32).map(|n| -> Job {
+            Box::new(move || {
+                // The first is the slowest: side by side it would finish last.
+                std::thread::sleep(std::time::Duration::from_millis(60 / n as u64));
+                Fetched { toggles: n, from_toggle: true, radios: RadioStates::default(), devices: None, brightness: None }
+            })
+        });
+        spawn_jobs(HWND::default(), tx, jobs.collect::<Vec<_>>());
+        assert_eq!(rx.iter().map(|f| f.toggles).collect::<Vec<_>>(), [1, 2, 3]);
     }
 }

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -18,7 +18,7 @@ jobs:
       - name: Build
         shell: pwsh
         run: |
-          cargo build --release --message-format=short 2>&1 | Tee-Object -FilePath build.log
+          cargo build --locked --release --message-format=short 2>&1 | Tee-Object -FilePath build.log
           $code = $LASTEXITCODE
           # Put the whole compiler output in one annotation so it can be read
           # from the run summary (and by the API) without downloading logs.
@@ -36,7 +36,7 @@ jobs:
       - name: Unit tests
         shell: pwsh
         run: |
-          cargo test --release --message-format=short 2>&1 | Tee-Object -FilePath test.log
+          cargo test --locked --release --message-format=short 2>&1 | Tee-Object -FilePath test.log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
             $log = (Get-Content test.log -Raw)
@@ -51,6 +51,21 @@ jobs:
         with:
           name: betterui
           path: target/release/betterui.exe
+
+  # Tag every version and publish milestones. A job of its own, only after a
+  # merge, so no pull request or build script ever runs with write access.
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: betterui
 
       - name: Read version from Cargo.toml
         id: version
@@ -73,14 +88,14 @@ jobs:
       # release with the exe; for the versions in between, the exe is in this
       # run's "betterui" artifact. 0.0.x releases were pre-releases.
       - name: Tag v${{ steps.version.outputs.version }}
-        if: github.event_name == 'push' && steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'false'
+        if: steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'false'
         shell: bash
         run: |
           git tag "v${{ steps.version.outputs.version }}" "$GITHUB_SHA"
           git push origin "v${{ steps.version.outputs.version }}"
 
       - name: Publish release v${{ steps.version.outputs.version }}
-        if: github.event_name == 'push' && steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'true'
+        if: steps.version.outputs.exists == 'false' && steps.version.outputs.milestone == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.version.outputs.version }}
@@ -92,7 +107,7 @@ jobs:
             Built from ${{ github.sha }}.
 
             Code signing policy: ${{ github.server_url }}/${{ github.repository }}#code-signing-policy
-          files: target/release/betterui.exe
+          files: betterui.exe
 
   # Launch the built exe on a real Windows desktop: the Start with Windows
   # setting, that it keeps running, and that the watchdog brings the taskbar

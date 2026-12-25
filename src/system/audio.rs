@@ -245,8 +245,13 @@ impl Audio {
     /// plays on several devices (Discord: voice on a headset, notifications
     /// on the default speakers) is one row, and changing it changes all of
     /// its sessions.
-    pub fn apps(&mut self) -> Vec<App> {
-        let mut apps = self.apps_inner().unwrap_or_default();
+    pub fn apps(&self) -> Vec<App> {
+        let mut apps: Vec<App> = Vec::new();
+        for dev in self.output_devices() {
+            if let Err(e) = Self::add_sessions(&dev, &mut apps) {
+                crate::log::write(&format!("audio sessions of a device unavailable: {e:?}"));
+            }
+        }
         apps.sort_by(|a, b| {
             let sa = a.name == SYSTEM_SOUNDS;
             let sb = b.name == SYSTEM_SOUNDS;
@@ -272,16 +277,6 @@ impl Audio {
             }
         }
         out
-    }
-
-    fn apps_inner(&self) -> Result<Vec<App>> {
-        let mut apps: Vec<App> = Vec::new();
-        for dev in self.output_devices() {
-            if let Err(e) = Self::add_sessions(&dev, &mut apps) {
-                crate::log::write(&format!("audio sessions of a device unavailable: {e:?}"));
-            }
-        }
-        Ok(apps)
     }
 
     /// Add one device's audio sessions to `apps`, merged by app name. The

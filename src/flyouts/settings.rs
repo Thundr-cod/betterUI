@@ -516,13 +516,9 @@ impl Flyout {
                     self.place();
                 }
             }
-            Hit::Switch(Switch::Blur) => {
-                let on = !self.config.bar_blur;
-                self.apply(|c| c.bar_blur = on);
-            }
+            Hit::Switch(Switch::Blur) => self.apply(|c| c.bar_blur = !c.bar_blur),
             Hit::Switch(Switch::Dock) => {
-                let on = !self.config.dock_enabled;
-                self.apply(|c| c.dock_enabled = on);
+                self.apply(|c| c.dock_enabled = !c.dock_enabled);
                 // Saved first: creating the dock reads the setting.
                 if self.config.dock_enabled {
                     dock::create();
@@ -530,13 +526,9 @@ impl Flyout {
                     dock::destroy();
                 }
             }
-            Hit::Switch(Switch::DockStart) => {
-                let on = !self.config.dock_start;
-                self.apply(|c| c.dock_start = on);
-            }
+            Hit::Switch(Switch::DockStart) => self.apply(|c| c.dock_start = !c.dock_start),
             Hit::Switch(Switch::Tray) => {
-                let on = !self.config.tray_enabled;
-                self.apply(|c| c.tray_enabled = on);
+                self.apply(|c| c.tray_enabled = !c.tray_enabled);
                 if self.config.tray_enabled {
                     crate::shell::tray::start(super::tray::changed);
                 } else {
@@ -609,8 +601,7 @@ impl Flyout {
             Tab::Tray => self.tray_tab(&mut body)?,
             Tab::General => self.general_tab(&mut body)?,
         }
-        let content = body.y + self.scroll.offset + pad - GAP * s;
-        self.scroll.content = content;
+        self.scroll.content = body.y + self.scroll.offset + pad - GAP * s;
         self.scroll.view = self.popup.height as f32;
         if self.popup.height > 0 {
             self.scroll.to(self.scroll.offset);
@@ -629,10 +620,9 @@ impl Flyout {
         for (i, (tab, label)) in TABS.iter().enumerate() {
             let r = R::new(pad + tab_w * i as f32, pad, tab_w, tab_h);
             let active = self.tab == *tab;
-            if active {
-                items.push(Item::Rect(R::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w - 6.0 * s, r.h - 6.0 * s), 6.0 * s, HOVER));
-            } else if self.hover == Some(Hit::Tab(*tab)) {
-                items.push(Item::Rect(R::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w - 6.0 * s, r.h - 6.0 * s), 6.0 * s, FAINT));
+            if active || self.hover == Some(Hit::Tab(*tab)) {
+                let fill = if active { HOVER } else { FAINT };
+                items.push(Item::Rect(R::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w - 6.0 * s, r.h - 6.0 * s), 6.0 * s, fill));
             }
             let t = self.popup.gfx.text_fit(label, &self.fonts.bold, r.w - 8.0 * s, tab_h)?;
             let x = r.x + (r.w - t.width) / 2.0;
@@ -648,7 +638,7 @@ impl Flyout {
             controls::scrollbar(&mut items, t, s, active);
         }
         self.hits = hits;
-        Ok((items, content))
+        Ok((items, self.scroll.content))
     }
 
     fn bar_tab(&mut self, b: &mut Body) -> Result<()> {
