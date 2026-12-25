@@ -703,70 +703,71 @@ impl Dock {
         }
         frame.round_rect(0.0, 0.0, width as f32, height as f32, 0.0, panel_bg(dock_opacity(self.config.bar_opacity)));
 
-        let fg = unsafe { GetForegroundWindow() };
         let icon_px = self.icon_px();
-        let mut slots = Vec::with_capacity(self.items.len());
-        let mut x = PAD * s;
         let y = PAD * s;
+        let slot_at = |x: f32| R::new(x, y, SLOT * s, SLOT * s);
+        let mut x = PAD * s;
         self.start_slot = None;
         if self.config.dock_start {
-            let slot = R::new(x, y, SLOT * s, SLOT * s);
+            let slot = slot_at(x);
             if self.start_hovered {
-                frame.round_rect(slot.x + 2.0 * s, slot.y, slot.w - 4.0 * s, slot.h, 10.0 * s, FAINT);
+                draw_hover(&frame, slot, s);
             }
             draw_start_icon(&frame, slot.x + (slot.w - icon_px) / 2.0, slot.y + 3.0 * s, icon_px);
             self.start_slot = Some(slot);
             x += SLOT * s;
         }
-        let mut prev_pinned = true;
-        for i in 0..self.items.len() {
-            let item = self.items[i].clone();
-            if !item.pinned && prev_pinned && i > 0 {
-                // separator between pinned and other running apps
-                // Snapped to whole device pixels so it's one crisp line of
-                // even thickness at any display scale.
-                let dw = (2.0 * s).round().max(1.0);
-                let dx = (x + SEP * s / 2.0 - dw / 2.0).round();
-                let dy = (y + 8.0 * s).round();
-                let dh = ((SLOT - 16.0) * s).round();
-                frame.round_rect(dx, dy, dw, dh, 0.0, DIVIDER);
+        let fg = unsafe { GetForegroundWindow() };
+        let items = self.items.clone();
+        let first_running = items.iter().position(|i| !i.pinned);
+        let mut slots = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 && first_running == Some(i) {
+                // Between pinned and other running apps. Snapped to whole
+                // device pixels so it's one crisp line of even thickness at
+                // any display scale.
+                let w = (2.0 * s).round().max(1.0);
+                let left = (x + SEP * s / 2.0 - w / 2.0).round();
+                frame.round_rect(left, (y + 8.0 * s).round(), w, ((SLOT - 16.0) * s).round(), 0.0, DIVIDER);
                 x += SEP * s;
             }
-            prev_pinned = item.pinned;
-            let slot = R::new(x, y, SLOT * s, SLOT * s);
+            let slot = slot_at(x);
             if self.hovered == Some(i) {
-                frame.round_rect(slot.x + 2.0 * s, slot.y, slot.w - 4.0 * s, slot.h, 10.0 * s, FAINT);
+                draw_hover(&frame, slot, s);
             }
-            // Whole pixels, so the icon (already sized to icon_px) is drawn 1:1.
-            let ix = (slot.x + (slot.w - icon_px) / 2.0).round();
-            let iy = (slot.y + 3.0 * s).round();
-            let dim = if item.windows.is_empty() { 0.9 } else { 1.0 };
-            match self.icon_for(&item, icon_px as i32, &frame) {
-                IconState::Ready(bmp) => frame.draw_icon(&bmp, ix, iy, icon_px, dim),
-                // Still loading (usually a few milliseconds): leave the slot
-                // empty rather than flash a letter.
-                IconState::Loading => {}
-                IconState::Missing => {
-                    // No icon available: a tile with the app's first letter.
-                    frame.round_rect(ix, iy, icon_px, icon_px, 9.0 * s, Color(1.0, 1.0, 1.0, 0.14));
-                    let letter: String = item.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-                    if let Ok(t) = self.gfx.text(&letter, &self.letter_font, icon_px) {
-                        frame.text(&t, ix + (icon_px - t.width) / 2.0, iy, FG);
-                    }
-                }
-            }
-            if !item.windows.is_empty() {
-                let focused = item.windows.contains(&fg);
-                let color = if focused { self.accent } else { DIM };
-                let w = if focused { 10.0 * s } else { 4.0 * s };
-                frame.round_rect(slot.x + (slot.w - w) / 2.0, slot.y + slot.h - 5.0 * s, w, 3.0 * s, 1.5 * s, color);
-            }
+            self.draw_item(&frame, item, slot, item.windows.contains(&fg));
             slots.push(slot);
             x += SLOT * s;
         }
-        let result = self.gfx.end(frame);
         self.slots = slots;
-        result
+        self.gfx.end(frame)
+    }
+
+    /// One app: its icon and, if it's running, the mark under it.
+    fn draw_item(&mut self, frame: &Frame, item: &DockItem, slot: R, focused: bool) {
+        let (s, icon_px) = (self.scale(), self.icon_px());
+        // Whole pixels, so the icon (already sized to icon_px) is drawn 1:1.
+        let ix = (slot.x + (slot.w - icon_px) / 2.0).round();
+        let iy = (slot.y + 3.0 * s).round();
+        let running = !item.windows.is_empty();
+        match self.icon_for(item, icon_px as i32, frame) {
+            IconState::Ready(bmp) => frame.draw_icon(&bmp, ix, iy, icon_px, if running { 1.0 } else { 0.9 }),
+            // Still loading (usually a few milliseconds): leave the slot
+            // empty rather than flash a letter.
+            IconState::Loading => {}
+            IconState::Missing => {
+                // No icon available: a tile with the app's first letter.
+                frame.round_rect(ix, iy, icon_px, icon_px, 9.0 * s, Color(1.0, 1.0, 1.0, 0.14));
+                let letter: String = item.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                if let Ok(t) = self.gfx.text(&letter, &self.letter_font, icon_px) {
+                    frame.text(&t, ix + (icon_px - t.width) / 2.0, iy, FG);
+                }
+            }
+        }
+        if running {
+            let (w, color) = if focused { (10.0 * s, self.accent) } else { (4.0 * s, DIM) };
+            frame.round_rect(slot.x + (slot.w - w) / 2.0, slot.y + slot.h - 5.0 * s, w, 3.0 * s, 1.5 * s, color);
+        }
     }
 
     fn icon_for(&mut self, item: &DockItem, size: i32, frame: &Frame) -> IconState {
@@ -849,6 +850,11 @@ impl Dock {
         }
         self.invalidate();
     }
+}
+
+/// The highlight behind the icon under the mouse.
+fn draw_hover(frame: &Frame, slot: R, s: f32) {
+    frame.round_rect(slot.x + 2.0 * s, slot.y, slot.w - 4.0 * s, slot.h, 10.0 * s, FAINT);
 }
 
 /// The Start button's icon: the Windows 11 logo, four square panes in a

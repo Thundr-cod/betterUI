@@ -4,8 +4,11 @@
 // adds items and returns where it ended up, so the window does its own
 // hit-testing. Sizes are logical pixels times `s`, the DPI scale.
 
-use crate::ui::render::{Color, Frame, Text};
-use crate::ui::R;
+use windows::core::Result;
+use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
+
+use crate::ui::render::{Color, Frame, Gfx, Text};
+use crate::ui::{DIM, FAINT, FG, HOVER, R};
 
 pub enum Item {
     Rect(R, f32, Color),
@@ -44,6 +47,35 @@ pub fn logo(items: &mut Vec<Item>, x: f32, y: f32, size: f32) {
     items.push(Item::Outline(R::new(x + p(12.0), y - p(40.0), p(72.0), p(130.0)), p(31.0), p(15.5), U));
     items.push(Item::Unclip);
     items.push(Item::Rect(R::new(x + p(12.0), y + p(6.0), p(72.0), p(12.0)), p(6.0), BAR));
+}
+
+/// A strip of tabs filling `area`: (tab, label) each, with `current` selected
+/// and `hovered` under the mouse. Returns where each tab is.
+pub fn tabs<T: Copy + PartialEq>(
+    items: &mut Vec<Item>,
+    (gfx, font): (&Gfx, &IDWriteTextFormat),
+    area: R,
+    s: f32,
+    tabs: &[(T, &str)],
+    current: T,
+    hovered: Option<T>,
+) -> Result<Vec<(R, T)>> {
+    items.push(Item::Rect(area, 8.0 * s, FAINT));
+    let w = area.w / tabs.len() as f32;
+    let mut places = Vec::with_capacity(tabs.len());
+    for (i, &(tab, label)) in tabs.iter().enumerate() {
+        let r = R::new(area.x + w * i as f32, area.y, w, area.h);
+        let active = tab == current;
+        if active || hovered == Some(tab) {
+            let fill = if active { HOVER } else { FAINT };
+            items.push(Item::Rect(R::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w - 6.0 * s, r.h - 6.0 * s), 6.0 * s, fill));
+        }
+        let t = gfx.text_fit(label, font, r.w - 8.0 * s, r.h)?;
+        let x = r.x + (r.w - t.width) / 2.0;
+        items.push(Item::Text(t, x, r.y, if active { FG } else { DIM }));
+        places.push((r, tab));
+    }
+    Ok(places)
 }
 
 /// Colours for a control: the accent for "on", and whether it can be used.

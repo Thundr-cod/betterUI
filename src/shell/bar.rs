@@ -39,7 +39,7 @@ use crate::log;
 use crate::system::apps;
 use crate::system::audio::{Audio, Flow, Level};
 use crate::system::sysinfo::{self, Memory, Network};
-use crate::ui::render::{Color, Gfx, Text, ICON_FONT, TEXT_FONT};
+use crate::ui::render::{Color, Frame, Gfx, Text, ICON_FONT, TEXT_FONT};
 use crate::ui::window::{self, Menu, MA_NOACTIVATE, WM_UNMINIMIZE};
 use crate::ui::{self, backdrop, R, DIM, FAINT, FG, ICON_BLUETOOTH, ICON_WIFI};
 
@@ -47,6 +47,9 @@ use crate::ui::{self, backdrop, R, DIM, FAINT, FG, ICON_BLUETOOTH, ICON_WIFI};
 /// The bar's contents are drawn for this height (logical pixels) and
 /// scaled to the `bar_height` setting.
 const DESIGN_HEIGHT: f32 = 32.0;
+/// Space at each end of a pill, and between pills and the parts of one.
+const PILL_PAD: f32 = 10.0;
+const PILL_GAP: f32 = 6.0;
 const BG_RGB: (f32, f32, f32) = (0.06, 0.06, 0.08);
 
 // Segoe Fluent Icons glyphs
@@ -377,122 +380,108 @@ impl Bar {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.hwnd;
-                window::paint(hwnd, "bar", || self.paint());
-                Some(LRESULT(0))
-            }
-            WM_TIMER => {
-                match wp.0 {
-                    TIMER_TICK => self.tick(),
-                    TIMER_TASKBAR => taskbar::rehide_if_visible(),
-                    TIMER_POLL => self.poll(),
-                    TIMER_ANIM => self.animate(),
-                    TIMER_REBUILD => unsafe {
-                        let _ = KillTimer(self.hwnd, TIMER_REBUILD);
-                        REBUILD.with(|r| r.set(true));
-                    },
-                    _ => {}
-                }
-                Some(LRESULT(0))
-            }
-            WM_APPBAR => {
-                match wp.0 {
-                    ABN_POSCHANGED => self.reposition(),
-                    ABN_FULLSCREENAPP => unsafe {
-                        // Get out of the way of fullscreen games and videos.
-                        let _ = ShowWindow(self.hwnd, if lp.0 != 0 { SW_HIDE } else { SW_SHOWNA });
-                    },
-                    _ => {}
-                }
-                Some(LRESULT(0))
-            }
-            WM_DPICHANGED => {
-                self.reposition();
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.hwnd, "bar", || self.paint()),
+            WM_TIMER => match wp.0 {
+                TIMER_TICK => self.tick(),
+                TIMER_TASKBAR => taskbar::rehide_if_visible(),
+                TIMER_POLL => self.poll(),
+                TIMER_ANIM => self.animate(),
+                TIMER_REBUILD => unsafe {
+                    let _ = KillTimer(self.hwnd, TIMER_REBUILD);
+                    REBUILD.with(|r| r.set(true));
+                },
+                _ => {}
+            },
+            WM_APPBAR => match wp.0 {
+                ABN_POSCHANGED => self.reposition(),
+                ABN_FULLSCREENAPP => unsafe {
+                    // Get out of the way of fullscreen games and videos.
+                    let _ = ShowWindow(self.hwnd, if lp.0 != 0 { SW_HIDE } else { SW_SHOWNA });
+                },
+                _ => {}
+            },
+            WM_DPICHANGED => self.reposition(),
             WM_UNMINIMIZE => {
                 window::unminimize(self.hwnd);
                 self.reposition();
-                Some(LRESULT(0))
             }
-            WM_CONFIG_CHANGED => {
-                let old = self.config;
-                // Unreadable file: keep the current settings instead of defaults.
-                if let Some(c) = Config::load_checked() {
-                    self.config = c;
-                }
-                if self.config.bar_mode != old.bar_mode {
-                    self.apply_mode(old.bar_mode);
-                } else if self.config.bar_height != old.bar_height {
-                    self.reposition();
-                    settings_flyout::edge_moved(SettingsFrom::Bar, self.monitor.rect, self.origin.1 + self.height);
-                }
-                backdrop::set_blur(self.hwnd, self.config.bar_blur);
-                window::invalidate(self.hwnd);
-                Some(LRESULT(0))
-            }
+            WM_CONFIG_CHANGED => self.config_changed(),
             // Only an always-shown bar is an app bar, so only it tells Explorer
             // when it is activated or moved.
             WM_ACTIVATE => {
                 if self.config.bar_mode == DockMode::Always {
                     appbar::activated(self.hwnd);
                 }
-                None
+                return None;
             }
             WM_WINDOWPOSCHANGED => {
                 if self.config.bar_mode == DockMode::Always {
                     appbar::moved(self.hwnd);
                 }
-                None
+                return None;
             }
-            WM_LBUTTONUP => {
-                let (x, y) = window::client_point(lp);
-                if self.audio_btn.contains(x, y) {
-                    self.open_audio();
-                } else if self.cc_btn.contains(x, y) {
-                    self.open_panel(Kind::ControlCenter);
-                } else if self.bt_btn.contains(x, y) {
-                    self.open_panel(Kind::Bluetooth);
-                } else if self.tray_btn.contains(x, y) {
-                    self.open_tray();
-                }
-                Some(LRESULT(0))
-            }
-            WM_MOUSEWHEEL => {
-                // Scroll on the speaker button to change the volume.
-                let (x, y) = window::wheel_point(self.hwnd, lp);
-                if self.audio_btn.contains(x, y) {
-                    if let (Some(audio), Some(level)) = (&self.audio, self.volume) {
-                        audio.set_volume(Flow::Output, level.volume + window::wheel_notches(wp) * 0.02);
-                    }
-                    self.update_volume(true);
-                }
-                Some(LRESULT(0))
-            }
+            WM_LBUTTONUP => self.click(window::client_point(lp)),
+            WM_MOUSEWHEEL => self.wheel(window::wheel_point(self.hwnd, lp), window::wheel_notches(wp)),
             WM_AUDIO_CHANGED => {
                 self.update_volume(true);
-                Some(LRESULT(0))
             }
             // `betterui.exe --settings` (posted by another copy, or by `run`).
-            m if m == settings_flyout::show_message() => {
-                self.open_settings();
-                Some(LRESULT(0))
-            }
-            m if m != 0 && m == self.taskbar_created => {
-                // Explorer restarted: it re-created the taskbar and forgot us.
-                if self.monitor.primary {
-                    log::write("Explorer restarted (TaskbarCreated)");
-                    taskbar::hide();
-                }
-                if self.config.bar_mode == DockMode::Always {
-                    appbar::register(self.hwnd, WM_APPBAR);
-                }
-                self.reposition();
-                Some(LRESULT(0))
-            }
-            _ => None,
+            m if m == settings_flyout::show_message() => self.open_settings(),
+            m if m != 0 && m == self.taskbar_created => self.explorer_restarted(),
+            _ => return None,
         }
+        Some(LRESULT(0))
+    }
+
+    /// Settings changed (a right-click menu or the settings flyout).
+    fn config_changed(&mut self) {
+        let old = self.config;
+        // Unreadable file: keep the current settings instead of defaults.
+        if let Some(c) = Config::load_checked() {
+            self.config = c;
+        }
+        if self.config.bar_mode != old.bar_mode {
+            self.apply_mode(old.bar_mode);
+        } else if self.config.bar_height != old.bar_height {
+            self.reposition();
+            settings_flyout::edge_moved(SettingsFrom::Bar, self.monitor.rect, self.origin.1 + self.height);
+        }
+        backdrop::set_blur(self.hwnd, self.config.bar_blur);
+        window::invalidate(self.hwnd);
+    }
+
+    fn click(&mut self, (x, y): (f32, f32)) {
+        if self.audio_btn.contains(x, y) {
+            self.open_audio();
+        } else if self.cc_btn.contains(x, y) {
+            self.open_panel(Kind::ControlCenter);
+        } else if self.bt_btn.contains(x, y) {
+            self.open_panel(Kind::Bluetooth);
+        } else if self.tray_btn.contains(x, y) {
+            self.open_tray();
+        }
+    }
+
+    /// Scrolling on the speaker button changes the volume.
+    fn wheel(&mut self, (x, y): (f32, f32), notches: f32) {
+        if self.audio_btn.contains(x, y) {
+            if let (Some(audio), Some(level)) = (&self.audio, self.volume) {
+                audio.set_volume(Flow::Output, level.volume + notches * 0.02);
+            }
+            self.update_volume(true);
+        }
+    }
+
+    /// Explorer re-created the taskbar and forgot us.
+    fn explorer_restarted(&mut self) {
+        if self.monitor.primary {
+            log::write("Explorer restarted (TaskbarCreated)");
+            taskbar::hide();
+        }
+        if self.config.bar_mode == DockMode::Always {
+            appbar::register(self.hwnd, WM_APPBAR);
+        }
+        self.reposition();
     }
 
     fn tick(&mut self) {
@@ -822,53 +811,27 @@ impl Bar {
         let pill_h = h - 2.0 * pill_y;
 
         // Build all text first (needs only &self), then draw.
-        let mem_label = self.gfx.text(ICON_RAM, &self.fonts.icon, pill_h)?;
-        let mem_value = self.gfx.text(
-            &format!("{:.1} / {:.0} GB", self.memory.used_gb, self.memory.total_gb),
-            &self.fonts.text,
-            pill_h,
-        )?;
+        let icon = |glyph: &str| self.gfx.text(glyph, &self.fonts.icon, pill_h);
+        let text = |t: &str| self.gfx.text(t, &self.fonts.text, pill_h);
+        let mem_label = icon(ICON_RAM)?;
+        let mem_value = text(&format!("{:.1} / {:.0} GB", self.memory.used_gb, self.memory.total_gb))?;
         let (net_icon, net_label, net_color) = match self.network {
             Network::Wifi => (ICON_WIFI, "Wi-Fi", FG),
             Network::Ethernet => (ICON_ETHERNET, "Ethernet", FG),
             Network::Other => (ICON_ETHERNET, "Connected", FG),
             Network::Offline => (ICON_WIFI, "Offline", DIM),
         };
-        let net_icon = self.gfx.text(net_icon, &self.fonts.icon, pill_h)?;
-        let net_label = self.gfx.text(net_label, &self.fonts.text, pill_h)?;
+        let (net_icon, net_label) = (icon(net_icon)?, text(net_label)?);
         let clock = self.gfx.text(&self.clock, &self.fonts.bold, pill_h)?;
-        let speaker = match self.volume {
-            Some(l) => ui::volume_glyph(l.volume, l.muted),
-            None => ui::ICON_MUTE,
-        };
-        let speaker = self.gfx.text(speaker, &self.fonts.icon, pill_h)?;
-        let bt_icon = self.gfx.text(ICON_BLUETOOTH, &self.fonts.icon, pill_h)?;
-        let cc_icon = self.gfx.text(ICON_CONTROL_CENTER, &self.fonts.icon, pill_h)?;
-        let tray_icon = if self.config.tray_enabled {
-            Some(self.gfx.text(ICON_TRAY, &self.fonts.icon, pill_h)?)
-        } else {
-            None
-        };
+        let speaker = icon(self.volume.map_or(ui::ICON_MUTE, |l| ui::volume_glyph(l.volume, l.muted)))?;
+        let (bt_icon, cc_icon) = (icon(ICON_BLUETOOTH)?, icon(ICON_CONTROL_CENTER)?);
+        let tray_icon = self.config.tray_enabled.then(|| icon(ICON_TRAY)).transpose()?;
 
         let frame = self.gfx.begin(self.hwnd, self.width as u32, self.height as u32)?;
         let bg = Color(BG_RGB.0, BG_RGB.1, BG_RGB.2, self.config.bar_opacity as f32 / 100.0);
         frame.round_rect(0.0, 0.0, w, h, 0.0, bg);
-
-        let pad = 10.0 * s;
-        let gap = 6.0 * s;
-        let radius = pill_h / 2.0;
-        let pill = |x: f32, parts: &[(&Text, Color)]| -> f32 {
-            let inner: f32 = parts.iter().map(|(t, _)| t.width).sum::<f32>()
-                + gap * (parts.len().saturating_sub(1)) as f32;
-            let width = inner + 2.0 * pad;
-            frame.round_rect(x, pill_y, width, pill_h, radius, FAINT);
-            let mut cx = x + pad;
-            for (t, c) in parts {
-                frame.text(t, cx, pill_y, *c);
-                cx += t.width + gap;
-            }
-            width
-        };
+        let pill = |x: f32, parts: &[(&Text, Color)]| draw_pill(&frame, (x, pill_y, pill_h), s, parts);
+        let gap = PILL_GAP * s;
 
         // Left side
         let mut x = 6.0 * s;
@@ -881,25 +844,33 @@ impl Bar {
         // Right side, from the right edge inwards: one-icon buttons.
         let mut right = w - 6.0 * s;
         let mut button = |icon: &Text, color: Color| -> R {
-            let bw = icon.width + 2.0 * pad;
-            right -= bw;
-            pill(right, &[(icon, color)]);
+            right -= icon.width + 2.0 * PILL_PAD * s;
+            let bw = pill(right, &[(icon, color)]);
             let r = R::new(right, 0.0, bw, h);
             right -= gap;
             r
         };
-        let audio_btn = button(&speaker, if self.volume.is_some() { FG } else { DIM });
-        let cc_btn = button(&cc_icon, FG);
-        let bt_btn = button(&bt_icon, FG);
-        let tray_btn = tray_icon.as_ref().map(|t| button(t, FG)).unwrap_or_default();
-
-        let result = self.gfx.end(frame);
-        self.audio_btn = audio_btn;
-        self.cc_btn = cc_btn;
-        self.bt_btn = bt_btn;
-        self.tray_btn = tray_btn;
-        result
+        self.audio_btn = button(&speaker, if self.volume.is_some() { FG } else { DIM });
+        self.cc_btn = button(&cc_icon, FG);
+        self.bt_btn = button(&bt_icon, FG);
+        self.tray_btn = tray_icon.as_ref().map(|t| button(t, FG)).unwrap_or_default();
+        self.gfx.end(frame)
     }
+}
+
+/// A rounded box around `parts` side by side, with its top-left at (`x`, `y`)
+/// and `h` tall. Returns its width.
+fn draw_pill(frame: &Frame, (x, y, h): (f32, f32, f32), s: f32, parts: &[(&Text, Color)]) -> f32 {
+    let (pad, gap) = (PILL_PAD * s, PILL_GAP * s);
+    let inner = parts.iter().map(|(t, _)| t.width).sum::<f32>() + gap * parts.len().saturating_sub(1) as f32;
+    let width = inner + 2.0 * pad;
+    frame.round_rect(x, y, width, h, h / 2.0, FAINT);
+    let mut cx = x + pad;
+    for (t, c) in parts {
+        frame.text(t, cx, y, *c);
+        cx += t.width + gap;
+    }
+    width
 }
 
 fn make_formats(gfx: &Gfx, scale: f32) -> Result<Formats> {

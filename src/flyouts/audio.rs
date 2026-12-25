@@ -19,11 +19,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::popup::{self, Popup};
-use super::widgets::{self, Item, SliderStyle, Sliders};
+use super::widgets::{Item, Rows, Sliders};
 use crate::log;
 use crate::system::audio::{App, Audio, Device, Flow, Level};
+use crate::ui::controls;
 use crate::ui::render::{Color, Gfx, ICON_FONT, TEXT_FONT};
-use crate::ui::{self, window, R, DIM, FAINT, FG, HOVER, ICON_CHECK, ICON_MIC, ICON_MUTE};
+use crate::ui::{self, window, R, DIM, FAINT, FG, ICON_CHECK, ICON_MIC, ICON_MUTE};
 
 const WIDTH: f32 = 340.0; // logical pixels
 const MAX_ROWS: usize = 10; // per device list / mixer, keeps the flyout on screen
@@ -182,14 +183,12 @@ impl Flyout {
 
     fn handle(&mut self, msg: u32, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
         match msg {
-            WM_PAINT => {
-                let hwnd = self.popup.hwnd;
-                window::paint(hwnd, "audio flyout", || self.paint());
-                Some(LRESULT(0))
-            }
+            WM_PAINT => window::paint(self.popup.hwnd, "audio flyout", || self.paint()),
             m if popup::wants_close(m, wp) => {
                 self.hide();
-                if m == WM_ACTIVATE { None } else { Some(LRESULT(0)) }
+                if m == WM_ACTIVATE {
+                    return None;
+                }
             }
             WM_TIMER => {
                 if !self.sliders.dragging() {
@@ -197,21 +196,13 @@ impl Flyout {
                     self.fit_height();
                     self.popup.invalidate();
                 }
-                Some(LRESULT(0))
             }
             WM_LBUTTONDOWN => {
                 let (x, y) = window::client_point(lp);
                 self.mouse_down(x, y);
-                Some(LRESULT(0))
             }
-            WM_MOUSEMOVE => {
-                self.drag_to(window::client_point(lp).0);
-                Some(LRESULT(0))
-            }
-            WM_LBUTTONUP => {
-                self.sliders.release();
-                Some(LRESULT(0))
-            }
+            WM_MOUSEMOVE => self.drag_to(window::client_point(lp).0),
+            WM_LBUTTONUP => self.sliders.release(),
             WM_MOUSEWHEEL => {
                 let (x, y) = window::wheel_point(self.popup.hwnd, lp);
                 let target = self.hits.iter().find_map(|(r, h)| match h {
@@ -222,10 +213,10 @@ impl Flyout {
                     let v = self.volume_of(t) + window::wheel_notches(wp) * 0.02;
                     self.set_volume(t, v);
                 }
-                Some(LRESULT(0))
             }
-            _ => None,
+            _ => return None,
         }
+        Some(LRESULT(0))
     }
 
     fn changed(&self) {
@@ -236,7 +227,7 @@ impl Flyout {
     }
 
     fn mouse_down(&mut self, x: f32, y: f32) {
-        let Some(hit) = self.hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, h)| *h) else {
+        let Some(&(area, hit)) = self.hits.iter().find(|(r, _)| r.contains(x, y)) else {
             return;
         };
         match hit {
@@ -278,7 +269,7 @@ impl Flyout {
                 self.changed();
             }
             Hit::Slider(t) => {
-                self.sliders.grab(self.popup.hwnd, t);
+                self.sliders.grab(self.popup.hwnd, t, area, self.scale());
                 self.drag_to(x);
             }
         }
@@ -346,127 +337,106 @@ impl Flyout {
     /// the window height and to paint, so the two always agree.
     fn layout(&mut self) -> Result<(Vec<Item>, f32)> {
         let s = self.scale();
-        let gfx = &self.popup.gfx;
-        let w = WIDTH * s;
-        let pad = 14.0 * s;
-        let inner = w - 2.0 * pad;
-        let mut items: Vec<Item> = Vec::new();
-        let mut hits: Vec<(R, Hit)> = Vec::new();
-        let mut tracks: Vec<(Target, f32, f32)> = Vec::new();
-        let mut y = pad;
-        let style = SliderStyle {
-            gfx,
+        let mut b = Rows {
+            gfx: &self.popup.gfx,
             icon_font: &self.fonts.icon,
             text_font: &self.fonts.text,
             accent: self.accent,
-            scale: s,
-            pad,
-            width: w,
+            s,
+            width: WIDTH * s,
+            y: 14.0 * s,
+            items: Vec::new(),
+            hits: Vec::new(),
         };
-        let mut slider = |items: &mut Vec<Item>, target: Target, glyph: &str, volume: f32, muted: bool, y: f32| -> Result<()> {
-            let sl = widgets::slider(&style, items, y, glyph, volume, muted)?;
-            hits.push((sl.button, Hit::Mute(target)));
-            hits.push((sl.track_hit, Hit::Slider(target)));
-            tracks.push((target, sl.track_x, sl.track_w));
-            Ok(())
-        };
-
-        // Tabs
-        let tab_h = 32.0 * s;
-        items.push(Item::Rect(R::new(pad, y, inner, tab_h), 8.0 * s, FAINT));
-        let mut tab_hits = Vec::new();
-        for (i, (tab, label)) in [(Tab::Devices, "Devices"), (Tab::Mixer, "Mixer")].iter().enumerate() {
-            let half = inner / 2.0;
-            let r = R::new(pad + half * i as f32, y, half, tab_h);
-            let active = self.tab == *tab;
-            if active {
-                items.push(Item::Rect(R::new(r.x + 3.0 * s, r.y + 3.0 * s, r.w - 6.0 * s, r.h - 6.0 * s), 6.0 * s, HOVER));
-            }
-            let t = gfx.text(label, &self.fonts.bold, tab_h)?;
-            let x = r.x + (r.w - t.width) / 2.0;
-            items.push(Item::Text(t, x, y, if active { FG } else { DIM }));
-            tab_hits.push((r, Hit::Tab(*tab)));
+        let area = R::new(b.pad(), b.y, b.inner(), 32.0 * s);
+        let tabs = [(Tab::Devices, "Devices"), (Tab::Mixer, "Mixer")];
+        for (r, tab) in controls::tabs(&mut b.items, (b.gfx, &self.fonts.bold), area, s, &tabs, self.tab, None)? {
+            b.hits.push((r, Hit::Tab(tab)));
         }
-        y += tab_h + 12.0 * s;
-
-        let mut device_hits = Vec::new();
+        b.y += area.h + 12.0 * s;
         match self.tab {
-            Tab::Devices => {
-                for flow in [Flow::Output, Flow::Input] {
-                    let (title, level, devices) = match flow {
-                        Flow::Output => ("Output", self.out_level, &self.outputs),
-                        Flow::Input => ("Input", self.in_level, &self.inputs),
-                    };
-                    let t = gfx.text(title, &self.fonts.small, 20.0 * s)?;
-                    items.push(Item::Text(t, pad, y, DIM));
-                    y += 22.0 * s;
-                    if let Some(level) = level {
-                        let glyph = match flow {
-                            Flow::Output => ui::volume_glyph(level.volume, level.muted),
-                            Flow::Input if level.muted => ICON_MUTE,
-                            Flow::Input => ICON_MIC,
-                        };
-                        slider(&mut items, Target::Master(flow), glyph, level.volume, level.muted, y)?;
-                        y += 40.0 * s;
-                    }
-                    if devices.is_empty() {
-                        let t = gfx.text("No devices found", &self.fonts.text, 30.0 * s)?;
-                        items.push(Item::Text(t, pad + 4.0 * s, y, DIM));
-                        y += 30.0 * s;
-                    }
-                    for (i, dev) in devices.iter().take(MAX_ROWS).enumerate() {
-                        let row = R::new(pad, y, inner, 32.0 * s);
-                        if dev.is_default {
-                            items.push(Item::Rect(row, 6.0 * s, FAINT));
-                            let check = gfx.text(ICON_CHECK, &self.fonts.icon, row.h)?;
-                            items.push(Item::Text(check, row.x + 10.0 * s, row.y, self.accent));
-                        }
-                        let name_x = row.x + 36.0 * s;
-                        let t = gfx.text_fit(&dev.name, &self.fonts.text, row.w - 36.0 * s - 8.0 * s, row.h)?;
-                        items.push(Item::Text(t, name_x, row.y, if dev.is_default { FG } else { DIM }));
-                        device_hits.push((row, Hit::Device(flow, i)));
-                        y += 34.0 * s;
-                    }
-                    y += 10.0 * s;
-                }
-                y -= 10.0 * s;
-            }
-            Tab::Mixer => {
-                if let Some(level) = self.out_level {
-                    let t = gfx.text("Master", &self.fonts.small, 20.0 * s)?;
-                    items.push(Item::Text(t, pad, y, DIM));
-                    y += 22.0 * s;
-                    let glyph = ui::volume_glyph(level.volume, level.muted);
-                    slider(&mut items, Target::Master(Flow::Output), glyph, level.volume, level.muted, y)?;
-                    y += 44.0 * s;
-                }
-                if self.apps.is_empty() {
-                    let t = gfx.text("No apps are using audio", &self.fonts.text, 30.0 * s)?;
-                    items.push(Item::Text(t, pad + 4.0 * s, y, DIM));
-                    y += 30.0 * s;
-                }
-                for (i, app) in self.apps.iter().take(MAX_ROWS).enumerate() {
-                    let t = gfx.text_fit(&app.name, &self.fonts.small, inner, 20.0 * s)?;
-                    items.push(Item::Text(t, pad, y, FG));
-                    y += 22.0 * s;
-                    let glyph = ui::volume_glyph(app.volume, app.muted);
-                    slider(&mut items, Target::App(i), glyph, app.volume, app.muted, y)?;
-                    y += 42.0 * s;
-                }
-                y -= 6.0 * s;
-            }
+            Tab::Devices => self.devices_tab(&mut b)?,
+            Tab::Mixer => self.mixer_tab(&mut b)?,
         }
-        y += pad;
-
-        hits.extend(tab_hits);
-        hits.extend(device_hits);
+        let height = b.y + b.pad();
+        let Rows { items, hits, .. } = b;
         self.hits = hits;
-        self.sliders.set_tracks(tracks);
-        Ok((items, y))
+        Ok((items, height))
+    }
+
+    fn devices_tab(&self, b: &mut Rows<Hit>) -> Result<()> {
+        let s = b.s;
+        for (flow, title, level, devices) in
+            [(Flow::Output, "Output", self.out_level, &self.outputs), (Flow::Input, "Input", self.in_level, &self.inputs)]
+        {
+            b.line(title, &self.fonts.small, 20.0, DIM)?;
+            if let Some(level) = level {
+                master_slider(b, flow, level)?;
+                b.y += 40.0 * s;
+            }
+            if devices.is_empty() {
+                nothing(b, "No devices found")?;
+            }
+            for (i, dev) in devices.iter().take(MAX_ROWS).enumerate() {
+                let row = R::new(b.pad(), b.y, b.inner(), 32.0 * s);
+                if dev.is_default {
+                    b.items.push(Item::Rect(row, 6.0 * s, FAINT));
+                    let check = b.gfx.text(ICON_CHECK, &self.fonts.icon, row.h)?;
+                    b.items.push(Item::Text(check, row.x + 10.0 * s, row.y, self.accent));
+                }
+                let t = b.gfx.text_fit(&dev.name, &self.fonts.text, row.w - 36.0 * s - 8.0 * s, row.h)?;
+                b.items.push(Item::Text(t, row.x + 36.0 * s, row.y, if dev.is_default { FG } else { DIM }));
+                b.hits.push((row, Hit::Device(flow, i)));
+                b.y += 34.0 * s;
+            }
+            b.y += 10.0 * s;
+        }
+        b.y -= 10.0 * s;
+        Ok(())
+    }
+
+    fn mixer_tab(&self, b: &mut Rows<Hit>) -> Result<()> {
+        let s = b.s;
+        if let Some(level) = self.out_level {
+            b.line("Master", &self.fonts.small, 20.0, DIM)?;
+            master_slider(b, Flow::Output, level)?;
+            b.y += 44.0 * s;
+        }
+        if self.apps.is_empty() {
+            nothing(b, "No apps are using audio")?;
+        }
+        for (i, app) in self.apps.iter().take(MAX_ROWS).enumerate() {
+            b.line(&app.name, &self.fonts.small, 20.0, FG)?;
+            let target = Target::App(i);
+            let glyph = ui::volume_glyph(app.volume, app.muted);
+            b.slider(glyph, app.volume, app.muted, Some(Hit::Mute(target)), Hit::Slider(target))?;
+            b.y += 42.0 * s;
+        }
+        b.y -= 6.0 * s;
+        Ok(())
     }
 
     fn paint(&mut self) -> Result<()> {
         let (items, _) = self.layout()?;
         self.popup.paint_items(&items)
     }
+}
+
+/// The slider for the default output or input device.
+fn master_slider(b: &mut Rows<Hit>, flow: Flow, level: Level) -> Result<()> {
+    let glyph = match flow {
+        Flow::Output => ui::volume_glyph(level.volume, level.muted),
+        Flow::Input if level.muted => ICON_MUTE,
+        Flow::Input => ICON_MIC,
+    };
+    let target = Target::Master(flow);
+    b.slider(glyph, level.volume, level.muted, Some(Hit::Mute(target)), Hit::Slider(target))
+}
+
+/// Says that a list is empty.
+fn nothing(b: &mut Rows<Hit>, text: &str) -> Result<()> {
+    let t = b.gfx.text(text, b.text_font, 30.0 * b.s)?;
+    b.items.push(Item::Text(t, b.pad() + 4.0 * b.s, b.y, DIM));
+    b.y += 30.0 * b.s;
+    Ok(())
 }

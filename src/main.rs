@@ -14,46 +14,49 @@ mod watchdog;
 use shell::{bar, taskbar, tray};
 
 use windows::core::w;
-use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
+use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 
+/// Do what a command-line option asks for, if it's one that doesn't start the
+/// shell. Returns whether it was.
+fn run_command(args: &[String]) -> bool {
+    let value = |name: &str| args.iter().find_map(|a| a.strip_prefix(name));
+    let pid = |name: &str| value(name).and_then(|p| p.parse().ok());
+    if let Some(v) = value("--start-with-windows=") {
+        // `on` or `off`: changes the setting.
+        autostart::set_enabled(v == "on");
+    } else if args.iter().any(|a| a == "--restore-taskbar") {
+        // Emergency escape hatch: brings the Windows taskbar back exactly as
+        // it was.
+        taskbar::restore();
+    } else if let Some(pid) = pid("--watchdog-start=") {
+        // The short-lived process that starts the watchdog.
+        watchdog::start_detached(pid);
+    } else if let Some(pid) = pid("--watchdog=") {
+        // Restores the taskbar if betterUI is killed (watchdog.rs).
+        watchdog::watch(pid);
+    } else {
+        return false;
+    }
+    true
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-
-    // Emergency escape hatch: `betterui.exe --restore-taskbar` brings the
-    // Windows taskbar back exactly as it was, without starting the shell.
-    // `--settings` opens the settings flyout (in the copy already running, if any).
-    // `--start-with-windows=on|off` changes the setting and exits.
-    if let Some(v) = args.iter().find_map(|a| a.strip_prefix("--start-with-windows=")) {
-        autostart::set_enabled(v == "on");
+    if run_command(&args) {
         return;
     }
-
-    if args.iter().any(|a| a == "--restore-taskbar") {
-        taskbar::restore();
-        return;
-    }
-
-    // The watchdog that restores the taskbar if betterUI is killed
-    // (watchdog.rs), and the short-lived process that starts it.
-    if let Some(pid) = args.iter().find_map(|a| a.strip_prefix("--watchdog-start=")).and_then(|p| p.parse().ok()) {
-        watchdog::start_detached(pid);
-        return;
-    }
-    if let Some(pid) = args.iter().find_map(|a| a.strip_prefix("--watchdog=")).and_then(|p| p.parse().ok()) {
-        watchdog::watch(pid);
-        return;
-    }
+    // Opens the settings flyout (in the copy already running, if any).
+    let open_settings = args.iter().any(|a| a == "--settings");
 
     // Only one copy may run at a time.
     let mutex = unsafe { CreateMutexW(None, false, w!("Local\\betterUI.singleton")) };
     if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
-        // `--settings`: open the running copy's settings flyout instead.
-        if args.iter().any(|a| a == "--settings") {
+        if open_settings {
             flyouts::settings::ask_running_copy();
         }
         return;
@@ -79,14 +82,19 @@ fn main() {
     log_memory_use();
     wait_for_explorer_taskbar();
     autostart::refresh_path();
-    if let Err(e) = bar::run(args.iter().any(|a| a == "--settings")) {
+    if let Err(e) = bar::run(open_settings) {
         log::write(&format!("fatal error: {e:?}"));
     }
 
-    // Always leave the desktop the way we found it. Nothing may hide the
-    // taskbar from here on (taskbar.rs, QUITTING). Let a new betterUI
-    // start while the restore settles (it takes a few seconds).
-    if let Ok(m) = mutex {
+    quit(mutex.ok());
+}
+
+/// Leave the desktop the way we found it, and end. `lock` is what keeps a
+/// second copy from starting.
+fn quit(lock: Option<HANDLE>) {
+    // Nothing may hide the taskbar from here on (taskbar.rs, QUITTING). Let a
+    // new betterUI start while the restore settles (it takes a few seconds).
+    if let Some(m) = lock {
         unsafe {
             let _ = windows::Win32::Foundation::CloseHandle(m);
         }
