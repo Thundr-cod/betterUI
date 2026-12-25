@@ -5,12 +5,13 @@
 
 use std::path::Path;
 
-use windows::core::{Result, HSTRING, PCWSTR};
+use windows::core::{w, Result, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::DWMWCP_ROUND;
 use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW};
 use windows::Win32::UI::WindowsAndMessaging::{
     IsWindowVisible, KillTimer, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST,
     SWP_NOACTIVATE, SWP_NOMOVE, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, WA_INACTIVE, WM_ACTIVATE, WM_KEYDOWN, WNDPROC,
@@ -187,10 +188,25 @@ pub fn open_uri(uri: &str) {
     let path = Path::new(uri);
     let is_exe = path.is_absolute() && path.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
     let dir = path.parent().filter(|_| is_exe).map(|d| HSTRING::from(d.as_os_str()));
-    let dir = dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr()));
-    unsafe {
-        ShellExecuteW(None, &HSTRING::from("open"), &HSTRING::from(uri), None, dir, SW_SHOWNORMAL);
-    }
+    let file = HSTRING::from(uri);
+    // On its own thread: it can take long (a shortcut to a network drive that
+    // is offline), and the bar and dock would stand still meanwhile.
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            // Finish before returning, since the thread ends right after.
+            fMask: SEE_MASK_NOASYNC,
+            lpVerb: w!("open"),
+            lpFile: PCWSTR(file.as_ptr()),
+            lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+            nShow: SW_SHOWNORMAL.0,
+            ..Default::default()
+        };
+        if let Err(e) = ShellExecuteExW(&mut info) {
+            crate::log::write(&format!("could not open {}: {e}", crate::log::file_name(&file.to_string())));
+        }
+    });
 }
 
 #[cfg(test)]

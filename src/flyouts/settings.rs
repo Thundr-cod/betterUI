@@ -14,14 +14,13 @@ use std::cell::RefCell;
 use std::ops::RangeInclusive;
 use std::sync::OnceLock;
 
-use windows::core::{w, Result, HSTRING};
+use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
 use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
-use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, PostMessageW, RegisterWindowMessageW,
-    SW_SHOWNORMAL, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_PAINT,
 };
 
@@ -543,10 +542,7 @@ impl Flyout {
             }
             Hit::OpenLogFolder => {
                 // Explorer comes to the front, so the flyout closes.
-                let dir = crate::storage::data_dir();
-                unsafe {
-                    ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL);
-                }
+                popup::open_uri(&crate::storage::data_dir().to_string_lossy());
             }
             Hit::Slider(_) | Hit::Thumb => {}
         }

@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use windows::core::{w, Result};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::DirectWrite::IDWriteTextFormat;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::WindowsAndMessaging::{
     PostMessageW, WM_ACTIVATE, WM_APP, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT,
     WM_TIMER,
@@ -22,12 +23,11 @@ use super::popup::{self, Popup};
 use super::widgets::{Item, Rows, Sliders};
 use crate::log;
 use crate::system::audio::{App, Audio, Device, Flow, Level};
-use crate::ui::controls;
+use crate::ui::controls::{self, Scroll};
 use crate::ui::render::{Color, Gfx, ICON_FONT, TEXT_FONT};
 use crate::ui::{self, window, R, DIM, FAINT, FG, ICON_CHECK, ICON_MIC, ICON_MUTE};
 
 const WIDTH: f32 = 340.0; // logical pixels
-const MAX_ROWS: usize = 10; // per device list / mixer, keeps the flyout on screen
 const TIMER_REFRESH: usize = 1;
 
 /// Posted to the bar after a change so its speaker icon updates at once.
@@ -74,6 +74,13 @@ struct Flyout {
     accent: Color,
     hits: Vec<(R, Hit)>,
     sliders: Sliders<Target>,
+    /// The tallest the flyout can be on its monitor. A longer list scrolls.
+    room: f32,
+    scroll: Scroll,
+    /// Where the scrollbar's thumb was last drawn, if there is one.
+    thumb: Option<R>,
+    /// Mouse y and scroll offset when the thumb was grabbed.
+    thumb_drag: Option<(f32, f32)>,
 }
 
 thread_local! {
@@ -123,6 +130,10 @@ fn ensure_created(notify: HWND) -> Result<()> {
         accent: ui::accent(),
         hits: Vec::new(),
         sliders: Sliders::new(),
+        room: 0.0,
+        scroll: Scroll::default(),
+        thumb: None,
+        thumb_drag: None,
     };
     FLYOUT.with(|c| *c.borrow_mut() = Some(flyout));
     Ok(())
@@ -164,6 +175,9 @@ impl Flyout {
         }
         self.accent = ui::accent();
         self.refresh();
+        self.scroll.offset = 0.0;
+        // Below the bar, with the gap `popup::place` leaves on both sides.
+        self.room = (work.bottom - work.top.max(anchor.bottom)) as f32 - 12.0 * self.scale();
         let w = (WIDTH * self.scale()).round() as i32;
         let h = self.measure_height();
         self.popup.show(&anchor, &work, w, h);
@@ -171,7 +185,16 @@ impl Flyout {
 
     fn hide(&mut self) {
         self.popup.hide();
+        self.release();
+    }
+
+    fn release(&mut self) {
         self.sliders.release();
+        if self.thumb_drag.take().is_some() {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
     }
 
     /// Resize the window if the content height changed (devices or apps
@@ -191,7 +214,7 @@ impl Flyout {
                 }
             }
             WM_TIMER => {
-                if !self.sliders.dragging() {
+                if !self.sliders.dragging() && self.thumb_drag.is_none() {
                     self.refresh();
                     self.fit_height();
                     self.popup.invalidate();
@@ -201,17 +224,18 @@ impl Flyout {
                 let (x, y) = window::client_point(lp);
                 self.mouse_down(x, y);
             }
-            WM_MOUSEMOVE => self.drag_to(window::client_point(lp).0),
-            WM_LBUTTONUP => self.sliders.release(),
+            WM_MOUSEMOVE => {
+                let (x, y) = window::client_point(lp);
+                self.drag_to(x, y);
+            }
+            WM_LBUTTONUP => self.release(),
             WM_MOUSEWHEEL => {
                 let (x, y) = window::wheel_point(self.popup.hwnd, lp);
-                let target = self.hits.iter().find_map(|(r, h)| match h {
-                    Hit::Slider(t) | Hit::Mute(t) if r.contains(x, y) => Some(*t),
-                    _ => None,
-                });
-                if let Some(t) = target {
+                if let Some((_, Hit::Slider(t) | Hit::Mute(t))) = self.hit_at(x, y) {
                     let v = self.volume_of(t) + window::wheel_notches(wp) * 0.02;
                     self.set_volume(t, v);
+                } else if self.scroll.by(-window::wheel_notches(wp) * 48.0 * self.scale()) {
+                    self.popup.invalidate();
                 }
             }
             _ => return None,
@@ -226,14 +250,29 @@ impl Flyout {
         }
     }
 
+    /// What's at a point. Rows scrolled up behind the tabs don't count.
+    fn hit_at(&self, x: f32, y: f32) -> Option<(R, Hit)> {
+        let in_rows = y >= self.thumb_track().0;
+        self.hits.iter().find(|(r, h)| r.contains(x, y) && (in_rows || matches!(h, Hit::Tab(_)))).copied()
+    }
+
     fn mouse_down(&mut self, x: f32, y: f32) {
-        let Some(&(area, hit)) = self.hits.iter().find(|(r, _)| r.contains(x, y)) else {
+        let slack = 4.0 * self.scale();
+        if self.thumb.is_some_and(|t| R::new(t.x - slack, t.y, t.w + 2.0 * slack, t.h).contains(x, y)) {
+            self.thumb_drag = Some((y, self.scroll.offset));
+            unsafe {
+                SetCapture(self.popup.hwnd);
+            }
+            return;
+        }
+        let Some((area, hit)) = self.hit_at(x, y) else {
             return;
         };
         match hit {
             Hit::Tab(t) => {
                 if self.tab != t {
                     self.tab = t;
+                    self.scroll.offset = 0.0;
                     self.refresh();
                     self.fit_height();
                     self.popup.invalidate();
@@ -270,13 +309,19 @@ impl Flyout {
             }
             Hit::Slider(t) => {
                 self.sliders.grab(self.popup.hwnd, t, area, self.scale());
-                self.drag_to(x);
+                self.drag_to(x, y);
             }
         }
     }
 
-    /// Move the slider being dragged (if any) to the mouse at `x`.
-    fn drag_to(&mut self, x: f32) {
+    /// Move the slider or scrollbar being dragged (if any) to the mouse.
+    fn drag_to(&mut self, x: f32, y: f32) {
+        if let (Some((start_y, start)), Some(thumb)) = (self.thumb_drag, self.thumb) {
+            let (_, track_h) = self.thumb_track();
+            if self.scroll.drag_thumb(start, y - start_y, track_h, thumb.h) {
+                self.popup.invalidate();
+            }
+        }
         if let Some((t, v)) = self.sliders.drag_value(x) {
             self.set_volume(t, v);
         }
@@ -328,9 +373,25 @@ impl Flyout {
 
     // ---- Layout ------------------------------------------------------------
 
+    /// The height to give the window: its content's, or what fits.
     fn measure_height(&mut self) -> i32 {
         let layout = self.layout();
-        self.popup.height_of(layout)
+        let h = self.popup.height_of(layout).min(self.room as i32);
+        self.scroll.view = h as f32;
+        self.scroll.to(self.scroll.offset);
+        h
+    }
+
+    /// Where the tab's rows start, under the tabs.
+    fn body_top(&self) -> f32 {
+        58.0 * self.scale()
+    }
+
+    /// The scrollbar's track: (top, height).
+    fn thumb_track(&self) -> (f32, f32) {
+        let gap = 6.0 * self.scale();
+        let top = self.body_top() - gap;
+        (top, (self.scroll.view - top - gap).max(1.0))
     }
 
     /// Work out every shape, text and clickable area. Used both to measure
@@ -353,14 +414,23 @@ impl Flyout {
         for (r, tab) in controls::tabs(&mut b.items, (b.gfx, &self.fonts.bold), area, s, &tabs, self.tab, None)? {
             b.hits.push((r, Hit::Tab(tab)));
         }
-        b.y += area.h + 12.0 * s;
+        // Rows scrolled up are cut off just under the tabs.
+        let (clip_top, track_h) = self.thumb_track();
+        b.items.push(Item::Clip(R::new(0.0, clip_top, b.width, 100_000.0)));
+        b.y = self.body_top() - self.scroll.offset;
         match self.tab {
             Tab::Devices => self.devices_tab(&mut b)?,
             Tab::Mixer => self.mixer_tab(&mut b)?,
         }
-        let height = b.y + b.pad();
-        let Rows { items, hits, .. } = b;
+        b.items.push(Item::Unclip);
+        let height = b.y + self.scroll.offset + b.pad();
+        let Rows { mut items, hits, width, .. } = b;
         self.hits = hits;
+        self.scroll.content = height;
+        self.thumb = self.scroll.thumb(width - 9.0 * s, clip_top, track_h, s);
+        if let Some(thumb) = self.thumb {
+            controls::scrollbar(&mut items, thumb, s, self.thumb_drag.is_some());
+        }
         Ok((items, height))
     }
 
@@ -377,7 +447,7 @@ impl Flyout {
             if devices.is_empty() {
                 nothing(b, "No devices found")?;
             }
-            for (i, dev) in devices.iter().take(MAX_ROWS).enumerate() {
+            for (i, dev) in devices.iter().enumerate() {
                 let row = R::new(b.pad(), b.y, b.inner(), 32.0 * s);
                 if dev.is_default {
                     b.items.push(Item::Rect(row, 6.0 * s, FAINT));
@@ -405,7 +475,7 @@ impl Flyout {
         if self.apps.is_empty() {
             nothing(b, "No apps are using audio")?;
         }
-        for (i, app) in self.apps.iter().take(MAX_ROWS).enumerate() {
+        for (i, app) in self.apps.iter().enumerate() {
             b.line(&app.name, &self.fonts.small, 20.0, FG)?;
             let target = Target::App(i);
             let glyph = ui::volume_glyph(app.volume, app.muted);

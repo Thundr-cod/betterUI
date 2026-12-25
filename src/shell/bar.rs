@@ -713,7 +713,10 @@ impl Bar {
                 // bar: set the work area to end at the bar.
                 let ours_before = m.rect.top + self.height;
                 if work.top < rc.bottom || (work.top > rc.bottom && work.top == ours_before) {
-                    log::write(&format!("bar strip not applied by Explorer; work area now starts at y={}", rc.bottom));
+                    // Can happen every second (`keep_strip_reserved`).
+                    if logging {
+                        log::write(&format!("bar strip not applied by Explorer; work area now starts at y={}", rc.bottom));
+                    }
                     appbar::set_work_top(work, rc.bottom);
                 }
             }

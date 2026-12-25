@@ -30,6 +30,7 @@ use crate::system::audio::{Audio, Flow, Level};
 use crate::system::bluetooth::{self, BtDevice};
 use crate::system::brightness;
 use crate::system::radios::{self, RadioStates};
+use crate::ui::controls::{self, Look};
 use crate::ui::render::{Color, Gfx, ICON_FONT, TEXT_FONT};
 use crate::ui::{self, window, R, DIM, FAINT, FG, ICON_BLUETOOTH, ICON_WIFI};
 
@@ -498,18 +499,6 @@ impl Panel {
         }
     }
 
-    fn switch(&self, items: &mut Vec<Item>, x: f32, y: f32, on: bool) {
-        let s = self.scale();
-        let (w, h) = (40.0 * s, 20.0 * s);
-        if on {
-            items.push(Item::Rect(R::new(x, y, w, h), h / 2.0, self.accent));
-            items.push(Item::Circle(x + w - h / 2.0, y + h / 2.0, 6.0 * s, Color(0.05, 0.05, 0.07, 1.0)));
-        } else {
-            items.push(Item::Rect(R::new(x, y, w, h), h / 2.0, Color(1.0, 1.0, 1.0, 0.16)));
-            items.push(Item::Circle(x + h / 2.0, y + h / 2.0, 6.0 * s, DIM));
-        }
-    }
-
     fn layout_bluetooth(&self, b: &mut Rows<Hit>) -> Result<()> {
         let s = self.scale();
         let (gfx, pad, inner) = (b.gfx, b.pad(), b.inner());
@@ -518,7 +507,8 @@ impl Panel {
         b.items.push(Item::Text(gfx.text("Bluetooth", &self.fonts.bold, 28.0 * s)?, pad, b.y, FG));
         if self.radios.bluetooth.is_some() {
             let sx = b.width - pad - 40.0 * s;
-            self.switch(&mut b.items, sx, b.y + 4.0 * s, self.radios.bluetooth == Some(true));
+            let look = Look { accent: self.accent, hovered: false, enabled: true };
+            controls::switch(&mut b.items, sx, b.y + 4.0 * s, s, self.radios.bluetooth == Some(true), look);
             b.hits.push((R::new(sx - 6.0 * s, b.y, 52.0 * s, 28.0 * s), Hit::BluetoothSwitch));
         }
         b.y += 36.0 * s;
